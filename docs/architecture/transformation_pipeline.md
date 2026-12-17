@@ -600,3 +600,165 @@ production pipeline run. The following production capabilities remain pending:
 - Transient external task retries and non-interactive CRM credential handling.
 - Live Snowflake execution (warehouse SQL, `COPY INTO`, dbt `run`/`build`/`test`).
 - Atomic downstream publication and live checkpoint advancement.
+
+## Customer 360 analytical candidate mart
+
+The MARTS.mart_customer_360 table is a single pinned knowledge-cutoff
+candidate for descriptive analytics. It contains current effective customer
+profiles and durable historical activity anchors with facts at that cutoff;
+historical anchors without a current profile retain their measures with
+null profile attributes. The reserved unknown bucket is included only when
+activity exists and is explicitly excluded from customer counts and future
+segmentation. Event, session and synthetic POS measures are preaggregated
+independently by customer_id before joining, preserving source separation
+and preventing fact fan-out. Session counts inherit the first-event
+attribution of the validated session fact. Purchase counts are observed
+web/mobile events, not confirmed orders or financial revenue. POS lines,
+distinct transaction IDs within customer, units and synthetic amount are
+kept separate; per-customer distinct transaction counts must not be summed
+as a global distinct transaction count. Source names, synthetic anchor/profile
+flags and measure names preserve provenance. No name, email, loyalty ID,
+CRM customer ID or source-customer ID is exposed in this candidate mart.
+Customer IDs remain pseudonymous and access-controlled.
+
+All inputs must share the same pinned knowledge_cutoff and valid
+event/availability bounds; the candidate filters future facts and mandatory
+tests reject mismatched input cutoffs, missing/unexpected keys, profile
+mismatches and per-customer measure discrepancies. The current-cutoff
+candidate is not a historical feature snapshot, a published consumption
+view or a guarantee of live Snowflake correctness. Actual historical
+availability is warehouse ingestion time, not 2019 event time.
+Historical ML features require separately verified point-in-time
+availability/identity/session semantics; no simulated historical availability
+is inferred. Actual runtime dbt and committed publication are pending.
+
+## Customer segmentation candidate mart
+
+MARTS.mart_customer_segments is a descriptive candidate table, one row per
+non-unknown durable customer anchor at the pinned mart knowledge cutoff.
+Historical activity anchors remain separately labelled, not classified as
+current customers. The unresolved unknown bucket is excluded. Primary
+segment rule version 1.0 uses precedence HISTORICAL_ACTIVITY,
+NO_OBSERVED_ACTIVITY, OMNICHANNEL (two or more of web, mobile and POS with
+observed activity), POS_REPEAT (at least two distinct synthetic POS
+transaction IDs within customer), POS_SINGLE, DIGITAL_PURCHASE_EVENT,
+DIGITAL_CART and DIGITAL_BROWSE. This is an explainable exclusive rule
+set, not a trained prediction model. Digital purchase events are not
+confirmed orders. POS amount is synthetic; POS transaction frequency
+is distinct within customer and not globally additive.
+
+The observation reference is the maximum observed activity timestamp of
+the non-unknown, same-cutoff cohort. Activity and POS recency are UTC
+calendar-day differences from this reference, not today's date or a
+churn label. Last POS time is aggregated from the transaction fact;
+no POS activity means null POS recency, and no observed activity means
+null activity recency. An all-inactive cohort has a null reference.
+The actual knowledge cutoff remains distinct from the retrospective
+observation reference. POS RFM-style metrics are descriptive, not
+historical leakage-safe prediction features. No per-customer segment
+distribution is asserted without actual warehouse execution.
+
+Mandatory quality gates verify input cutoff alignment and temporal bounds,
+non-unknown key coverage, measure and segment reconciliation, rule version
+and nonnegative recency. This table is a candidate, not a published
+consumption snapshot. Actual Snowflake runtime and publication are pending.
+
+## Point-in-time customer feature candidate mart
+
+MARTS.mart_customer_features provides one row for each non-unknown
+durable customer with an effective dimension version at the explicit
+UTC identity_knowledge_cutoff_utc. The same cutoff K is the feature
+prediction boundary and identity knowledge boundary; execution requires
+the explicit variable. The stable feature_key incorporates customer_id
+and K with microsecond precision. Feature version 1.0 has availability
+basis ACTUAL_INGESTION. This replaces the candidate table per build;
+it is not an immutable published feature snapshot.
+
+Events and POS lines must have their business timestamp strictly before
+K and warehouse ingested_at at or before K. Windows are [K-7 days,K),
+[K-30 days,K), and all visible history before K. Features separately
+aggregate web/mobile views, carts, purchase events and total event
+counts, plus eligible source-scoped sessions, synthetic POS line counts,
+distinct transaction IDs within each customer/window, units and exact
+decimal line amounts. No digital revenue inference or cross-fact fanout.
+All measures are zero for customers without matching activity; last
+activity and POS times and UTC calendar-day recencies remain null when
+not observed. POS amounts are synthetic; transaction counts are not
+necessarily additive across customers.
+
+Sessions are reconstructed from strictly visible events, not the full
+fact_sessions snapshot, because an event at K can change session owner
+classification. Missing and ambiguous source sessions are excluded
+from session measures only; their events remain counted. Valid sessions
+are attributed to the resolved customer of the earliest observed event
+(with event_key tie-break), and included in windows by their latest
+observed event time. No complete-session assumption is made.
+
+Actual warehouse ingestion is not the 2019 business event timestamp.
+Historical activity is not assumed available in 2019 merely because it
+occurred then. At a 2026 cutoff, old visible activity may contribute to
+lifetime measures but not the recent windows. Earlier cutoffs require
+a separately reconstructed upstream as-of identity/dimension/fact
+snapshot with retained availability evidence; relabeling current tables
+does not prove historical correctness. No simulated availability,
+labels, model training, scores, or recommendation serving are implied.
+
+Error-level quality gates verify cutoff alignment, input validity,
+exact customer coverage, feature keys, timestamp/recency consistency,
+and independent per-customer/window activity reconciliation. Local
+fixtures validate temporal boundaries, availability, session ownership,
+zero activity, no fanout, deterministic rebuild and corruption detection.
+Live Snowflake execution and actual publication remain pending.
+
+## Cross-mart quality and orchestration integration
+
+The cross-mart singular error-level test checks coverage and shared
+metrics between the current/historical/unknown Customer360 analytical
+cohort and the non-unknown segmentation cohort, and between current
+non-unknown customers and the feature cohort. It verifies matching
+cutoffs, compatible lifetime upper bounds, and nonnegative nested
+7-day, 30-day and lifetime feature windows. Analytical marts include
+business activity at K; prospective features exclude it. Thus feature
+lifetime counts and amounts are bounded by, not required to equal,
+analytical values. Cross-mart session count equality is deliberately
+not required because session ownership is independently classified
+on the strictly visible pre-K event cohort. Existing individual mart
+tests remain the primary reconciliation against core facts.
+
+The local Airflow dry-run manifest gate now requires all 27 baseline
+models, all six baseline sources, all ten mart singular test names
+(including the new cross-mart test) and at least 243 error-level data
+tests. It validates MARTS schema, table materialization and exact
+model dependencies for each candidate mart. The existing manual
+four-task DAG remains unchanged and still only validates committed
+local batch plans and a fresh offline dbt parse. No warehouse data
+tests, real publication, checkpoint advancement, or production
+scheduling take place. A successful dry-run is registration and
+local integrity evidence, not proof of actual Snowflake materialization
+or BI/feature-store readiness. Actual data tests and atomic publication
+remain gated on authorized warehouse access.
+
+## Phase 08 local runtime verification
+
+Phase 08 candidate marts (`MARTS.mart_customer_360`,
+`MARTS.mart_customer_segments`, and `MARTS.mart_customer_features`),
+cross-mart consistency checks, and updated local orchestration gates
+were verified locally on the host and in the offline Airflow container:
+
+| Verification Category | Scope | Observed Result |
+|---|---|---|
+| Python test suite | Full host unit + SQLite/Jinja integration suite | 290 passed in 9.92 seconds |
+| Offline dbt manifest | Locked `dbt parse` (`--target offline`) | 6 sources, 27 models, 243 registered data tests |
+| Airflow dry-run DAG | `customer360_batch_pipeline` (`LOCAL_DRY_RUN_VERIFIED`) | 18 batches, 1,710,000 accepted staged records, 0 rejected |
+| Dry-run plan & cutoff | Pinned run configuration and deterministic plan | Cutoff `2026-12-17T15:24:57.387293Z`; Plan SHA-256 `b60bfe0618fecea2b48c627330277ec7b8f0be81d6e064c058c592fab62e6aa1` |
+| Side-effect isolation | Warehouse DML, dbt runtime tests, state | 0 executed warehouse statements, 0 executed data tests, no checkpoint advancement or publication |
+
+### Local Verification vs. Snowflake and BI Delivery
+
+These local results verify SQL rendering, SQLite fixture semantics,
+deterministic staged batch planning, and offline dbt registration only.
+They do **not** constitute live Snowflake materialization (`dbt run` /
+`dbt build` / `dbt test`), production warehouse performance validation,
+atomic downstream publication, or Power BI dashboard delivery. Live
+Snowflake execution, warehouse data-test execution, and Power BI /
+feature-store consumption remain pending authorized cloud deployment.

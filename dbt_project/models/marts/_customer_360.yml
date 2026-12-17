@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: mart_customer_360
+    description: >
+      Current-cutoff analytical customer snapshot, not a published historical
+      feature dataset. Includes historical activity anchors and a separately
+      labelled unresolved activity bucket when present. Purchase counts are
+      events, not orders; POS monetary values are synthetic.
+    columns:
+      - name: customer_id
+        data_tests: [not_null, unique]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+      - name: is_unknown
+        data_tests: [not_null]
+      - name: customer_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['CURRENT', 'HISTORICAL_ACTIVITY', 'UNKNOWN']

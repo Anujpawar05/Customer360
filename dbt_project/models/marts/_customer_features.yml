@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: mart_customer_features
+    description: >
+      Single-cutoff candidate feature table with actual availability. One current
+      known customer per pinned cutoff. Business event times strictly precede
+      cutoff and warehouse availability is at or before it. Not a published
+      feature store, trained model, historical simulation or label dataset.
+    columns:
+      - name: feature_key
+        data_tests: [not_null, unique]
+      - name: customer_id
+        data_tests: [not_null, unique]
+      - name: feature_cutoff
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+      - name: availability_basis
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['ACTUAL_INGESTION']
+      - name: feature_version
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['1.0']

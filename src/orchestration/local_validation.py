@@ -146,6 +146,12 @@ def inspect_manifest(manifest):
         "bridge_customer_identity", "int_customer_profile_periods",
         "dim_channel", "dim_date", "dim_store", "dim_product", "dim_customer",
         "fact_events", "fact_transactions", "fact_sessions",
+        "mart_customer_360", "mart_customer_segments", "mart_customer_features",
+    }
+    mart_dependencies = {
+        "mart_customer_360": {"dim_customer", "fact_events", "fact_transactions", "fact_sessions"},
+        "mart_customer_segments": {"mart_customer_360", "fact_transactions"},
+        "mart_customer_features": {"dim_customer", "fact_events", "fact_transactions"},
     }
     required_tests = {
         "assert_ingestion_audit_reconciliation", "assert_downstream_batch_state",
@@ -153,14 +159,29 @@ def inspect_manifest(manifest):
         "assert_integration_key_reconciliation", "assert_identity_bridge_intervals",
         "assert_identity_bridge_reconciliation", "assert_customer_dimension_intervals",
         "assert_activity_fact_reconciliation", "assert_session_reconciliation",
+        "assert_customer_360_coverage", "assert_customer_360_input_cutoffs",
+        "assert_customer_360_reconciliation", "assert_customer_segment_coverage",
+        "assert_customer_segment_inputs", "assert_customer_segment_reconciliation",
+        "assert_customer_feature_coverage", "assert_customer_feature_inputs",
+        "assert_customer_feature_reconciliation", "assert_mart_cohort_consistency",
     }
     if not expected_sources <= set(manifest["sources"]):
         raise ValueError("Missing mandatory dbt source")
     if not expected_models <= set(models):
         raise ValueError("Missing mandatory dbt model")
+    for name, dependencies in mart_dependencies.items():
+        node = models[name]
+        if (
+            node.get("schema", "").upper() != "MARTS"
+            or node.get("config", {}).get("materialized") != "table"
+            or set(node.get("depends_on", {}).get("nodes", [])) != {
+                "model.customer360." + dependency for dependency in dependencies
+            }
+        ):
+            raise ValueError(f"Invalid mart registration: {name}")
     if not required_tests <= {n["name"] for n in tests}:
         raise ValueError("Missing mandatory dbt data test")
-    if len(tests) < 210 or any(
+    if len(tests) < 243 or any(
         n["config"]["severity"].lower() != "error" for n in tests
     ):
         raise ValueError("Mandatory dbt test registration weakened")

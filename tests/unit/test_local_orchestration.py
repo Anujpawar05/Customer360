@@ -30,6 +30,7 @@ def sample_manifest():
     int_identity_decisions int_identity_periods int_identity_assignments
     bridge_customer_identity int_customer_profile_periods dim_channel dim_date
     dim_store dim_product dim_customer fact_events fact_transactions fact_sessions
+    mart_customer_360 mart_customer_segments mart_customer_features
     """.split()
     mandatory = """
     assert_ingestion_audit_reconciliation assert_downstream_batch_state
@@ -37,16 +38,30 @@ def sample_manifest():
     assert_integration_key_reconciliation assert_identity_bridge_intervals
     assert_identity_bridge_reconciliation assert_customer_dimension_intervals
     assert_activity_fact_reconciliation assert_session_reconciliation
+    assert_customer_360_coverage assert_customer_360_input_cutoffs
+    assert_customer_360_reconciliation assert_customer_segment_coverage
+    assert_customer_segment_inputs assert_customer_segment_reconciliation
+    assert_customer_feature_coverage assert_customer_feature_inputs
+    assert_customer_feature_reconciliation assert_mart_cohort_consistency
     """.split()
     nodes = {
         "model.customer360." + name: {"name": name, "resource_type": "model"}
         for name in names
     }
+    for name, dependencies in {
+        "mart_customer_360": ["dim_customer", "fact_events", "fact_transactions", "fact_sessions"],
+        "mart_customer_segments": ["mart_customer_360", "fact_transactions"],
+        "mart_customer_features": ["dim_customer", "fact_events", "fact_transactions"],
+    }.items():
+        nodes["model.customer360." + name].update(
+            schema="MARTS", config={"materialized": "table"},
+            depends_on={"nodes": ["model.customer360." + d for d in dependencies]},
+        )
     nodes.update({
         "test.customer360." + name: {
             "name": name, "resource_type": "test", "config": {"severity": "ERROR"},
         }
-        for name in mandatory + [f"test_{i}" for i in range(200)]
+        for name in mandatory + [f"test_{i}" for i in range(223)]
     })
     sources = {
         "source.customer360." + name: {}
@@ -126,7 +141,7 @@ class TestLocalOrchestration(unittest.TestCase):
     def test_manifest_inventory_and_failure(self):
         manifest = sample_manifest()
         self.assertEqual(inspect_manifest(manifest),
-                         {"sources": 6, "models": 24, "registered_data_tests": 210})
+                         {"sources": 6, "models": 27, "registered_data_tests": 243})
         manifest["nodes"]["test.customer360.test_0"]["config"]["severity"] = "warn"
         with self.assertRaises(ValueError):
             inspect_manifest(manifest)
@@ -134,6 +149,31 @@ class TestLocalOrchestration(unittest.TestCase):
             manifest = sample_manifest()
             del manifest["nodes"][node]
             with self.assertRaises(ValueError):
+                inspect_manifest(manifest)
+
+    def test_manifest_rejects_missing_mart_and_quality_tests(self):
+        for node in (
+            "model.customer360.mart_customer_360",
+            "model.customer360.mart_customer_segments",
+            "model.customer360.mart_customer_features",
+            "test.customer360.assert_mart_cohort_consistency",
+            "test.customer360.assert_customer_feature_reconciliation",
+            "test.customer360.test_0",
+        ):
+            manifest = sample_manifest()
+            del manifest["nodes"][node]
+            with self.subTest(node=node), self.assertRaises(ValueError):
+                inspect_manifest(manifest)
+
+    def test_manifest_rejects_mart_routing_materialization_and_dependencies(self):
+        for change in (
+            {"schema": "STAGING"},
+            {"config": {"materialized": "view"}},
+            {"depends_on": {"nodes": ["model.customer360.fact_sessions"]}},
+        ):
+            manifest = sample_manifest()
+            manifest["nodes"]["model.customer360.mart_customer_features"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Invalid mart registration"):
                 inspect_manifest(manifest)
 
     def test_offline_parse_isolated_fresh_artifact(self):
@@ -161,7 +201,7 @@ class TestLocalOrchestration(unittest.TestCase):
             (target / "manifest.json").write_text(json.dumps(sample_manifest()))
         with patch("src.orchestration.local_validation.subprocess.run", side_effect=fake):
             result = parse_transformations(CONF, self.root, self.dbt)
-        self.assertEqual(result["registered_data_tests"], 210)
+        self.assertEqual(result["registered_data_tests"], 243)
         self.assertEqual(result["executed_data_tests"], 0)
         self.assertFalse(targets[0].exists())
 

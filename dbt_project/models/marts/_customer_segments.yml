@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: mart_customer_segments
+    description: >
+      Exclusive descriptive segments of known durable customer anchors at one
+      pinned cutoff. Historical anchors are separately labelled; the unknown
+      bucket is excluded. Recency uses the latest known observed activity in
+      this cohort, not elapsed wall-clock time or an estimated churn label.
+      POS RFM-style measures are synthetic and descriptive.
+    columns:
+      - name: customer_id
+        data_tests: [not_null, unique]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+      - name: primary_segment
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - HISTORICAL_ACTIVITY
+                  - NO_OBSERVED_ACTIVITY
+                  - OMNICHANNEL
+                  - POS_REPEAT
+                  - POS_SINGLE
+                  - DIGITAL_PURCHASE_EVENT
+                  - DIGITAL_CART
+                  - DIGITAL_BROWSE
+      - name: segment_rule_version
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['1.0']

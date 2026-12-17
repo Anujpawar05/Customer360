@@ -1,4 +1,4 @@
-﻿{% macro generate_schema_name(custom_schema_name, node) -%}
+{% macro generate_schema_name(custom_schema_name, node) -%}
 
     {%- if custom_schema_name is none -%}
 
@@ -6,7 +6,7 @@
 
     {%- elif target.name == 'offline'
           and target.schema | upper == 'STAGING'
-          and custom_schema_name | trim | upper in ['INTEGRATION', 'CORE'] -%}
+          and custom_schema_name | trim | upper in ['INTEGRATION', 'CORE', 'MARTS'] -%}
 
         {{ custom_schema_name | trim | upper }}
 
