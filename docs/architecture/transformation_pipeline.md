@@ -543,3 +543,60 @@ execution:
   outputs.
 - End-to-end publication atomicity, serialized write orchestration, and cloud
   query performance.
+
+## Airflow local dry-run orchestration
+
+The principal manual `customer360_batch_pipeline` DAG validates already
+committed local batches and dbt project registration. Its four tasks are
+`preflight`, `validate_staged_batches`, `parse_transformations`, and
+`confirm_dry_run`. Only explicit `LOCAL_DRY_RUN` mode with a canonical
+UTC `identity_knowledge_cutoff_utc` (six fractional digits, `Z` suffix) is
+accepted. This cutoff is carried through the run and passed into dbt.
+A failure prevents all downstream tasks from executing.
+
+The scheduler uses the locked Airflow image (`customer360-airflow:3.4.0-dbt-locked`).
+Source code (`/opt/customer360/src`), infrastructure SQL templates
+(`/opt/customer360/infrastructure`), and `local_staging`
+(`/opt/customer360/rees46/local_staging`) are mounted read-only alongside
+the dbt project at `/opt/customer360/dbt`. The full source files and truth
+datasets are not mounted. The DAG does not extract or publish source batches,
+prompt for a CRM password, call `load_batch`, advance either checkpoint,
+perform warehouse DML, or publish marts. The warehouse planner validates
+manifests and physical objects; XCom carries small aggregate metadata, a
+deterministic sorted-plan hash, and the cutoff—never COPY SQL, raw records,
+or credential values.
+
+`dbt parse` uses `/home/airflow/dbt-venv/bin/dbt` against `/opt/customer360/dbt`
+with a temporary offline placeholder profile, separate temporary target and log
+paths, an isolated subprocess environment, and disabled anonymous usage
+statistics. No real profile is read and no `dbt run`, `build`, or `test`
+command is executed. The fresh manifest is checked for mandatory sources,
+models, and error-level data test definitions. The registered test count is
+not a runtime data-test result.
+
+The DAG is manual with catchup disabled, one active run and one active task at
+a time (`retries=0` for initial deterministic validation tasks). Pilot task
+timeouts are conservative limits, not measured SLAs.
+
+### Verified Local Orchestration Results
+
+| Check | Scope | Verified Result |
+|---|---|---|
+| Python test suite | Host regression + orchestration unit tests | 257 passed |
+| Docker and Airflow runtime | Container mounts and scheduler execution | Verified at `/opt/customer360/dbt` |
+| Airflow dry-run DAG | `preflight`, `validate_staged_batches`, `parse_transformations`, `confirm_dry_run` | All 4 tasks executed |
+| Batch & storage validation | Committed local manifests and staged objects | 18 batches, 1,710,000 accepted, 0 rejected; 59 files verified |
+| Offline dbt registration | Fresh parse inside Airflow dbt venv | 6 sources, 24 models, 210 registered data tests |
+| Side-effect isolation | Dry-run safety invariants | 0 warehouse statements, 0 runtime dbt tests, checkpoint & publication disabled |
+| Failure & recovery drill | Invalid configuration test followed by valid rerun | Rejected & blocked downstream tasks (1.86 s); user confirmed 4-task recovery |
+
+### Local Verification vs. Production Execution
+
+`LOCAL_DRY_RUN_VERIFIED` confirms local orchestration wiring, container mounts,
+manifest/storage reconciliation, and offline dbt registration only—it is not a
+production pipeline run. The following production capabilities remain pending:
+
+- Scheduled production runs and historical backfill orchestration.
+- Transient external task retries and non-interactive CRM credential handling.
+- Live Snowflake execution (warehouse SQL, `COPY INTO`, dbt `run`/`build`/`test`).
+- Atomic downstream publication and live checkpoint advancement.

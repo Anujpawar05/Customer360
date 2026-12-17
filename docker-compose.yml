@@ -7,11 +7,15 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__PARALLELISM: "2"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-api-server:8080/execution/"
+    PYTHONPATH: "/opt/customer360"
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./airflow/logs:/opt/airflow/logs
     - ./airflow/plugins:/opt/airflow/plugins:ro
     - ./dbt_project:/opt/customer360/dbt
+    - ./src:/opt/customer360/src:ro
+    - ./infrastructure:/opt/customer360/infrastructure:ro
+    - ./rees46/local_staging:/opt/customer360/rees46/local_staging:ro
   depends_on:
     airflow-postgres:
       condition: service_healthy
