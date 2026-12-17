@@ -1,4 +1,4 @@
-﻿# Customer360 - Transformation Pipeline
+# Customer360 - Transformation Pipeline
 
 ## 1. Objective
 
@@ -237,3 +237,309 @@ represent complete warehouse deployment or full Phase 05
 functional completion.
 
 Verification date: 2026-12-09.
+
+## Identity evidence
+
+The restricted INTEGRATION view `int_identity_evidence` preserves one row per
+`(source_system, source_occurrence_key, evidence_type)`. Web activities supply
+a numeric web identifier, POS lines a case-sensitive loyalty ID, and mobile
+events a lowercased synthetic email. Each CRM version supplies all three
+evidence types. Missing values retain a row with a null token. Invalid tokens
+are null and fail validation. The source locator points back to the original
+observation. Keep evidence values out of reports, logs and published marts.
+
+`observed_at` records activity time or CRM update time in UTC. `ingested_at`
+records warehouse ingestion. Identity decisions and knowledge intervals belong
+to later processing. Shared tokens, conflicting observations and multiple
+versions remain visible for that processing.
+
+The local Phase 06.1.2 profile checked 18 RAW files and 1,710,000 rows.
+The 200,000 CRM rows represented 100,000 customers and 100,003 versions,
+with 99,997 repeated version rows. The web snapshot contained 10,000 events.
+The counts below combine evidence across observed CRM versions.
+
+| Channel | Source identities | One CRM candidate | None | Multiple |
+|---|---:|---:|---:|---:|
+| Web | 2,867 | 2,867 | 0 | 0 |
+| POS | 91,706 | 73,402 | 18,304 | 0 |
+| Mobile | 86,473 | 69,180 | 17,293 | 0 |
+
+All 18,304 POS identities without candidates lacked loyalty evidence.
+All 17,293 mobile identities without candidates had an email. These
+diagnostics measure historical candidate availability. Matching accuracy
+requires separate held-out evaluation.
+
+## Deterministic CRM candidates
+
+The restricted INTEGRATION view `int_identity_candidates` keeps a row per visible
+web event, POS line or mobile event keyed by source system and occurrence key.
+It matches normalized web IDs, case-sensitive loyalty IDs and synthetic email
+addresses only within their respective evidence types. It exposes source and CRM
+lineage without projecting the email or loyalty token.
+
+Both the activity and CRM evidence must be ingested by the inclusive UTC knowledge
+cutoff. The activity time must also be at or before that cutoff. CRM ownership
+starts at the version update time and ends just before the next visible update.
+A missing or invalid replacement retires the previous value. Versions with the
+same customer, evidence type and start time are excluded and fail validation.
+A late correction can change a later evaluation while the earlier cutoff can
+be replayed against retained version history.
+
+The default cutoff is the dbt invocation start embedded when the view is built.
+For reproducible builds and tests, pin the same `identity_knowledge_cutoff_utc`
+string for both, for example `2026-01-05T00:00:00.000000Z`. This is warehouse
+ingestion time. A historical simulation would require a separate availability
+clock. No 2019 availability is inferred from the activity date.
+
+A missing token, an unmatched token and multiple owners remain distinguishable.
+Invalid tokens fail the status test. Only one eligible owner can supply a
+provisional CRM ID. Cross-observation conflicts still require resolution before
+creating durable links. Occurrence totals must stay separate from counts of
+distinct identities or customers.
+
+The offline regression tests render the model and both singular tests with
+Jinja2 and run synthetic records in SQLite 3.39 or later. They use a timestamp
+adapter and fixed UTC values. Warehouse execution is still required to validate
+Snowflake semantics.
+
+## Identity conflict handling
+
+Two restricted INTEGRATION views use the cutoff from `int_identity_candidates`.
+Build and check the candidate and decision chain with one pinned UTC cutoff.
+All decisions are provisional. This step does not publish a bridge, change
+customer IDs or use the evaluation truth files.
+
+`int_identity_conflicts` records the earliest conflict for each source system
+and source customer ID at that cutoff. It compares distinct claimants within
+one channel and evidence type. When a second identity uses a valid token, both
+claimants enter conflict at the second claim, even if the first has no later
+events. Each additional claimant enters conflict at its own first use. Repeated
+uses by the same identity do not count as competing claims. A second distinct
+CRM owner for one source identity also triggers conflict. A token change that
+still identifies the same owner does not, by itself, cause a conflict.
+
+All activity at the conflict time is affected. Ties use the following priority
+for the reported reason, from highest to lowest.
+
+1. Invalid or inconsistent evidence
+2. Multiple eligible CRM owners on one occurrence
+3. Contradictory CRM owners across occurrences
+4. A token shared by multiple source identities
+
+`int_identity_decisions` preserves one row per visible channel occurrence.
+Before a conflict, an exact unique candidate yields MATCHED. Missing or
+unowned evidence yields STANDALONE. At and after a conflict, the identity
+stays in CONFLICT for that evaluation. Only MATCHED rows expose the CRM ID
+and version reference. No decision projects the token value. Invalid evidence
+still fails upstream quality checks.
+
+The effective time comes from observed activity. A later knowledge cutoff can
+reveal a late claim with an earlier effective time. The bridge must consume
+the conflict boundaries even for inactive claimants and preserve earlier
+knowledge versions. These views alone do not persist decision history.
+
+The local fixtures use integer instants to test ordering, cutoff replay and
+conflict scenarios in SQLite. The independent dbt checks reconcile candidate
+coverage, conflict timing and CRM references. Snowflake execution and
+held-out matching accuracy require separate verification.
+
+## Versioned customer identity bridge
+
+The restricted INTEGRATION layer builds effective intervals in
+`int_identity_periods`, applies the approved anchor policy in
+`int_identity_assignments` and persists changes in `bridge_customer_identity`.
+Each observed identity, including CRM-only and unmatched identities, starts
+with its first visible observation. A unique match links to an eligible CRM
+owner. The group uses the observed web anchor when present and the CRM anchor
+otherwise. A standalone or conflicted identity keeps its own namespace hash.
+Customer IDs use SHA-256 over the fixed source namespace and canonical source
+identifier. These hashes are identifiers, not anonymization.
+
+Intervals use [valid_from, valid_to) for effective time and [known_from,
+known_to) for knowledge time, with NULL ends meaning open-ended. The stable
+version key hashes source, effective start, knowledge start and source ID.
+Effective boundaries include actual activity, earliest conflict boundaries,
+CRM token retirement and competing CRM claims, and changes to the web anchor.
+Multiple contradictory states at one instant suspend matching. When an
+observed web anchor is added or removed, split the associated CRM group's
+intervals at that boundary. Unchanged CRM attributes or repeat observations
+need not change an assignment. No automatic CRM-to-CRM merge.
+
+The incremental dbt MERGE compares complete effective intervals against open
+knowledge generations. It closes a changed identity's former generation and
+inserts its replacement at a strictly later cutoff in the same MERGE. Only
+known_to can be updated. Unchanged rows stay untouched. An identical replay
+does nothing. A prior dispute cannot automatically be released. A correction
+that substitutes a new CRM owner, removes an established identity or moves its
+first observation forward blocks the delta, and current-map reconciliation
+must fail. Those exceptional cases need explicit review while the old
+published knowledge remains accessible.
+
+The orchestrator must serialize writes and pin one UTC
+identity_knowledge_cutoff_utc for candidates, periods, bridge and validation.
+Validate the upstream evidence and conflict chain before writing the bridge.
+Do not publish downstream tables if a test fails, and do not full-refresh
+the bridge. Backward cutoffs are for read-only historical lookups. Use both
+half-open intervals in every as-of lookup. A historical lookup does not
+implicitly create a prior publication. Retain the underlying source history.
+
+The mandatory quality checks validate effective and knowledge intervals,
+complete mapping coverage, CRM group anchors and exact reconciliation to the
+proposed assignments. Offline fixtures execute the rendered SQL in SQLite
+and emulate the keyed MERGE, updating only known_to. They do not validate
+the actual Snowflake write, concurrency, held-out accuracy, or downstream
+publication. These remain future verification tasks.
+
+## Golden customer profile and SCD Type 2
+
+The restricted INTEGRATION view `int_customer_profile_periods` reads bridge
+versions known at the operational UTC cutoff and the complete accepted
+`int_crm_versions` history visible by that cutoff. It intersects CRM
+ownership with effective CRM attribute periods and constructs slices at
+anchor starts, ends, and attribute boundaries. No names, email, city or
+behavior are used as matching evidence. Only the approved synthetic CRM
+name, city and loyalty tier enrich the profile; email and loyalty tokens are
+excluded. Canonical CRM IDs follow the evidence namespace. Anchor source
+provenance and synthetic profile provenance are distinct, especially for
+a real web anchor enriched by synthetic CRM records.
+
+`CORE.DIM_CUSTOMER` is a rebuilt table at one pinned knowledge cutoff. It
+coalesces adjacent slices with identical business attributes and provenance,
+but preserves gaps if an anchor is temporarily inactive. Each version uses
+a stable SHA-256 customer_sk over the durable customer_id and effective start.
+Attributes and validity use half-open UTC ranges [valid_from, valid_to).
+An open-ended version is current. Repeated unchanged CRM versions do not
+generate new SCD2 rows. Late attribute changes reconstruct the affected
+effective history. Rebuilds at an older cutoff are for isolated historical
+validation only, never overwriting a published result.
+
+The reserved unknown row has a stable hash of unknown:customer for its
+customer_id and customer_sk, null attributes and null validity endpoints.
+Use it only for unresolved dimension lookup, never as a merge identity.
+Identifiable standalone and conflicted customers receive distinct keys.
+
+Build with a single pinned identity_knowledge_cutoff_utc shared across the
+identity models. Validate bridge reconciliation before the dimension build.
+Every mapped customer must resolve to exactly one effective customer version
+at its activity timestamp. Checks verify intervals, key derivation, unknown
+member, bridge coverage in both directions, CRM provenance at every relevant
+boundary, and slice reconciliation. No future data should appear at the
+chosen cutoff. Synthetic profiles must not be represented as real identity
+discovery.
+
+The retained CRM and bridge histories support deterministic historical
+reconstruction. The dimension table itself holds a single knowledge
+evaluation, not all historical knowledge publications. Immutable published
+feature snapshots and serialized publication remain future orchestration work.
+The approved CRM source snapshot capture belongs to controlled extraction
+and orchestration; this dimension deliberately uses all accepted CRM versions
+because a periodic snapshot can miss intermediate changes. Actual Snowflake
+execution, role/access verification, and performance are pending.
+
+## Identity-aware facts and observed sessions
+
+The CORE fact tables are rebuildable candidates at one pinned UTC identity
+knowledge cutoff. The common activity dimension lookup uses the source
+occurrence, effective identity period and knowledge period, then selects the
+customer SCD2 version effective at activity time at that same cutoff.
+Unresolved lookups use reserved unknown members; mandatory tests reject
+missing mappings for identifiable activity, unexpected dimension keys,
+duplicate grain keys and reconciliation failures.
+
+- fact_events: one accepted web or mobile occurrence, preserving identical
+  payloads. Event price is not revenue. Retain source lineage, customer and
+  product keys, event counts, quality flags and source-scoped session status.
+- fact_transactions: one deduplicated synthetic POS transaction line by
+  business key, exact decimal quantity-times-unit-price line amount, store
+  and activity-time customer attribution. Do not infer currency or combine
+  event prices with POS amounts.
+- fact_sessions: one unambiguous source-scoped session. Missing session IDs
+  and distinct source owners sharing a session ID are excluded only from
+  session aggregates; their events remain in fact_events with explicit status.
+  Ownership is checked by source customer ID, not by merged CRM identity.
+  Start date and customer come from the first observed event, with event key
+  as a stable tie-breaker. Duration is observed elapsed time, not engagement
+  time; sessions may be partial at cohort boundaries. Late events recompute
+  impacted sessions and may change session eligibility.
+
+The initial table rebuild strategy favors correctness over premature
+incremental optimization. Pin the same identity cutoff for the bridge,
+customer dimension, facts and reconciliation tests in a controlled build.
+Use fact grains independently; do not join raw facts to one another for
+analytics or sum their incompatible measures. Publication, warehouse SQL
+execution, exact Snowflake numeric behavior and performance remain unverified
+offline. No cloud resources are provisioned by this step.
+
+## Synthetic identity accuracy evaluation
+
+Evaluate the existing identity bridge independently from matching. For one
+effective activity time and one knowledge cutoff, the evaluation population
+contains each source-scoped identity once. Truth labels are assigned by a
+separate controlled synthetic fixture before scoring and are never provided
+to the evidence, candidates, conflicts, decisions, periods, assignments or
+bridge SQL. The evaluator scores all unordered cross-source pairs implied
+by the returned customer IDs, including indirect cross-channel links.
+Same-source pairs and duplicate observations do not inflate the score.
+Group/source counts and joint truth/prediction counts avoid enumerating
+all identity pairs. Explicit abstentions and separate provisional identity
+clusters can produce false negatives. Undefined precision or recall fails
+the overall acceptance gate; report counts, coverage and unresolved identities.
+
+The generated holdout contains 100 clean four-channel entities (including
+20 with formatting variations), plus separate missing, ambiguous, shared,
+contradictory, unmatched and late-evidence scenarios. IDs and token strings
+are disjoint from the earlier hand-written test fixtures. No matching
+rules are tuned by this evaluation. Use the existing SQLite/Jinja bridge
+harness with the actual rendered evidence and identity SQL and emulated
+keyed MERGE. Compare the same effective activity time at two knowledge
+cutoffs, assert historical mapping stability and no replay version churn.
+Report each scenario separately; intentionally abstained links count as
+misses when truth indicates a real synthetic relationship. Precision and
+recall thresholds are 98% and 90% respectively; coverage means the share
+of source identities with a predicted cross-source partner.
+
+This is a deterministic synthetic regression evaluation, not a statistically
+representative estimate for the published 1.71 million records or real
+customers. Do not claim warehouse accuracy from SQLite or from the staged
+ground-truth CSV files without scoring actual warehouse mappings. Snowflake
+execution, full-data accuracy, and performance remain pending authorized
+deployment. Existing ground-truth CSVs remain restricted to evaluation and
+never feed production matching. No cloud access is required for this step.
+
+## Phase 06 verification and limitations
+
+Phase 06 implementation changes were verified offline against the `ff5d2b4`
+committed baseline across four distinct categories:
+
+| Verification Category | Scope and Status | Verified Result |
+|---|---|---|
+| Executed Python test suite | Executed locally on Windows host | 247 passed (171 baseline + 76 Phase 06 integration cases) |
+| Offline dbt registration | Parsed offline (`dbt parse --target offline`) | 6 sources, 24 models, 210 registered data tests |
+| Local RAW and session profile | Streamed verified local RAW gzip CSVs | 1,710,000 RAW rows; 203,187 valid sessions, 1 ambiguous (2 rows) |
+| Synthetic identity evaluation | Executed in SQLite on held-out fixture (`knowledge_12`) | 415 identities; 601 TP, 0 FP, 4 FN; 100% precision, 99.3388% recall, 96.8675% coverage |
+
+- **Executed Python tests vs. registered dbt tests**: All 76 new Phase 06
+  integration tests render the actual dbt SQL with Jinja2 and execute it in
+  in-memory SQLite using function adapters and an emulated keyed `MERGE`.
+  The 210 dbt generic and singular tests (including 28 error-level fact tests)
+  are verified as registered in `target/manifest.json` only and have not been
+  executed against Snowflake.
+- **Expected warehouse outputs vs. local RAW profiling**: Expected counts of
+  1,710,000 RAW records (10,000 web, 200,000 CRM, 500,000 POS, 1,000,000
+  mobile) and 203,187 valid sessions (3,187 web and 200,000 mobile, plus 1
+  ambiguous 2-row web session) come from local RAW manifest and CSV verification
+  rather than live Snowflake warehouse queries.
+- **Synthetic accuracy scope**: The synthetic evaluation (600 TP / 0 FP / 5 FN
+  at `knowledge_10`; 601 TP / 0 FP / 4 FN at `knowledge_12`) reflects a
+  controlled 415-identity generated holdout and passes the 98% precision and
+  90% recall gates in SQLite, not full-scale production accuracy.
+
+Remaining unverified items requiring authorized Snowflake and Airflow
+execution:
+
+- Live Snowflake SQL compilation, runtime execution, `MERGE` behavior, and
+  fixed-point numeric semantics.
+- Full-dataset (`1,710,000` record) matching accuracy against actual warehouse
+  outputs.
+- End-to-end publication atomicity, serialized write orchestration, and cloud
+  query performance.

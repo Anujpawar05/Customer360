@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: int_identity_conflicts
+    description: >
+      Earliest conflict per source namespace, source identity and knowledge
+      cutoff. A conflict can start without another event from the first claimant.
+    columns:
+      - name: source_system
+        data_tests: [not_null]
+      - name: source_customer_id
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+      - name: conflict_from
+        data_tests: [not_null]
+      - name: conflict_reason
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['INVALID_EVIDENCE', 'AMBIGUOUS_CRM', 'CONTRADICTORY_CRM', 'SHARED_TOKEN']
+
+  - name: int_identity_decisions
+    description: >
+      One decision per visible channel occurrence at the candidate cutoff.
+      Only MATCHED rows carry a CRM reference. No durable IDs are assigned here.
+    columns:
+      - name: source_system
+        data_tests: [not_null]
+      - name: source_customer_id
+        data_tests: [not_null]
+      - name: source_occurrence_key
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+      - name: match_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['MATCHED', 'STANDALONE', 'CONFLICT']
+      - name: decision_reason
+        data_tests: [not_null]
+      - name: matched_crm_customer_id
+        description: Restricted CRM identifier exposed only on an unambiguous match.
+      - name: matched_crm_occurrence_key
+        description: Restricted reference to the eligible CRM version.

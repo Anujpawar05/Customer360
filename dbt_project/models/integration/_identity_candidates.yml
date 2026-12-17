@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: int_identity_candidates
+    description: >
+      One provisional CRM candidate summary per visible web, POS or mobile
+      source occurrence. Only a sole eligible CRM owner can supply an ID.
+      This restricted view makes no durable identity decisions.
+    columns:
+      - name: source_system
+        data_tests: [not_null]
+      - name: source_customer_id
+        data_tests: [not_null]
+      - name: source_occurrence_key
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        description: Inclusive operational UTC cutoff, fixed when the view is built.
+        data_tests: [not_null]
+      - name: candidate_count
+        description: Number of distinct eligible CRM customers for the occurrence.
+        data_tests: [not_null]
+      - name: candidate_status
+        description: Invalid evidence is retained for diagnosis and fails validation.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['MISSING_EVIDENCE', 'NO_CANDIDATE', 'UNIQUE_CANDIDATE', 'MULTIPLE_CANDIDATES']
+      - name: candidate_crm_customer_id
+        description: Present only when exactly one CRM version qualifies.
+      - name: candidate_crm_occurrence_key
+        description: Restricted lineage back to the eligible CRM version.

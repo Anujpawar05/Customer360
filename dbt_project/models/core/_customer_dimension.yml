@@ -1,0 +1,21 @@
+version: 2
+models:
+  - name: dim_customer
+    description: Customer SCD2 history reconstructed at the build knowledge cutoff.
+    columns:
+      - name: customer_sk
+        data_tests: [not_null, unique]
+      - name: customer_id
+        data_tests: [not_null]
+      - name: anchor_source
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['web', 'crm', 'pos', 'mobile', 'unknown']
+      - name: is_current
+        data_tests: [not_null]
+      - name: is_unknown
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]

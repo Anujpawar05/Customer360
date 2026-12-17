@@ -1,0 +1,55 @@
+version: 2
+models:
+  - name: fact_events
+    description: One accepted web or mobile occurrence, including events with unusable sessions.
+    columns:
+      - name: event_key
+        data_tests: [not_null, unique]
+      - name: customer_sk
+        data_tests: [not_null]
+      - name: product_sk
+        data_tests: [not_null]
+      - name: channel_sk
+        data_tests: [not_null]
+      - name: date_key
+        data_tests: [not_null]
+      - name: session_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['VALID_SESSION', 'MISSING_SESSION', 'AMBIGUOUS_SESSION']
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+  - name: fact_transactions
+    description: One synthetic POS business line with exact extended amount.
+    columns:
+      - name: transaction_line_key
+        data_tests: [not_null, unique]
+      - name: customer_sk
+        data_tests: [not_null]
+      - name: product_sk
+        data_tests: [not_null]
+      - name: store_sk
+        data_tests: [not_null]
+      - name: channel_sk
+        data_tests: [not_null]
+      - name: date_key
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
+  - name: fact_sessions
+    description: One unambiguous source-scoped observed session, with the customer at its start.
+    columns:
+      - name: session_key
+        data_tests: [not_null, unique]
+      - name: first_event_key
+        data_tests: [not_null]
+      - name: customer_sk
+        data_tests: [not_null]
+      - name: channel_sk
+        data_tests: [not_null]
+      - name: date_key
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]

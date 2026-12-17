@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: int_identity_evidence
+    description: >
+      Restricted evidence by source, source occurrence and evidence type.
+      Each CRM version supplies three observations including absent values.
+      No customer links or identity decisions are made here.
+    columns:
+      - name: source_customer_id
+        description: Identifier scoped to the source system. Preserve case.
+        data_tests: [not_null]
+      - name: source_occurrence_key
+        data_tests: [not_null]
+      - name: evidence_type
+        description: Match only within the same evidence type.
+        data_tests: [not_null]
+      - name: evidence_value
+        description: Restricted normalized token. Missing or invalid values are null.
+      - name: evidence_status
+        description: INVALID blocks progression. MISSING is an allowed absence.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['VALID', 'MISSING']
+      - name: observed_at
+        description: UTC activity timestamp or CRM version update time.
+        data_tests: [not_null]
+      - name: ingested_at
+        description: Warehouse ingestion timestamp, separate from business time.
+        data_tests: [not_null]

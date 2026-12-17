@@ -1,0 +1,11 @@
+version: 2
+models:
+  - name: int_customer_profile_periods
+    description: Effective profile slices from the retained bridge and eligible CRM history.
+    columns:
+      - name: customer_id
+        data_tests: [not_null]
+      - name: valid_from
+        data_tests: [not_null]
+      - name: knowledge_cutoff
+        data_tests: [not_null]
