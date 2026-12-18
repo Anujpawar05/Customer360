@@ -18,7 +18,7 @@ concurrency:
 jobs:
   python-validation:
     name: Python 3.13.9 Validation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -130,7 +130,7 @@ jobs:
 
   dependency-audit:
     name: Python Dependency Security Audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read

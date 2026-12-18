@@ -47,7 +47,9 @@ The installed package inventory of `customer360-airflow:3.4.1-dbt-locked` (`436`
 
 ## 3. GitHub Actions CI & Terraform Multi-Platform Controls
 
-- **Workflow file**: `.github/workflows/ci.yml` on free-tier eligible public repository (`ubuntu-latest` runner), triggered on `push` (`main`), `pull_request` (`main`), and `workflow_dispatch`, with `concurrency` cancellation, top-level `permissions: {}`, job-level `permissions: { contents: read }`, `timeout-minutes: 10`, and `persist-credentials: false`.
+- **Workflow file**: `.github/workflows/ci.yml` on free-tier eligible public repository (`ubuntu-24.04` for Python jobs, `ubuntu-latest` for `infrastructure-validation`), triggered on `push` (`main`), `pull_request` (`main`), and `workflow_dispatch`, with `concurrency` cancellation, top-level `permissions: {}`, job-level `permissions: { contents: read }`, `timeout-minutes: 10`, and `persist-credentials: false`.
+- **Run #1 Runner Compatibility Fix**: GitHub Actions Run #1 failed `actions/setup-python` (`3.13.9`) on `ubuntu-latest` because Python `3.13.9` toolchain binaries/archives targeted Ubuntu 24.04; `python-validation` and `dependency-audit` were pinned to `runs-on: ubuntu-24.04` while `infrastructure-validation` (which passed) remained unchanged on `ubuntu-latest`. Python `3.13.9`, all lockfiles, security controls, and SHA-pinned actions were preserved.
+- **Node.js 20 Deprecation Warnings (Non-Blocking)**: Existing SHA-pinned actions (`actions/checkout` `v4.4.0`, `actions/setup-python` `v5.6.0`, `hashicorp/setup-terraform` `v3.1.2`) execute on GitHub's `node20` runner runtime and emit Node.js 20 deprecation warnings; action SHA upgrades to `node24`-compatible releases remain separate from this fix.
 - **Pinned Actions (full 40-char commit SHAs)**:
   - `actions/checkout@11d5960a326750d5838078e36cf38b85af677262` (`v4.4.0`)
   - `actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065` (`v5.6.0`)
