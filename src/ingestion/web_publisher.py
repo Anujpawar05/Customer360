@@ -7,13 +7,13 @@ from src.ingestion.web_router import route_web_batch
 from src.ingestion.web_serializer import (
     RAW_FIELDS,
     QUARANTINE_FIELDS,
-    serialize_accepted,
-    serialize_rejected
+    serialize_accepted_row,
+    serialize_rejected_row
 )
 from src.ingestion.web_manifest import build_web_manifest
-from src.utils.lineage import web_batch_id, web_occurrence_key
+from src.utils.lineage import make_web_occurrence_key, web_batch_id
 from src.utils.storage import (
-    write_gzip_csv,
+    write_gzip_csv_rows,
     fingerprint,
     verify_object,
     publish_object
@@ -27,14 +27,20 @@ def publish_web_batch(batch, root=STAGING_DIR):
     checksum = batch[0]["source_file_sha256"]
     start = batch[0]["source_record_ordinal"]
     end = start + len(batch) - 1
+    expected_occurrence_key = None
 
     for ordinal, record in enumerate(batch, start):
         if (
             record["source_file_sha256"] != checksum
             or record["source_record_ordinal"] != ordinal
-            or record["source_occurrence_key"]
-            != web_occurrence_key(checksum, ordinal)
         ):
+            raise ValueError("Invalid batch lineage")
+
+        key = record["source_occurrence_key"]
+        if expected_occurrence_key is None:
+            expected_occurrence_key = make_web_occurrence_key(checksum)
+
+        if key != expected_occurrence_key(ordinal):
             raise ValueError("Invalid batch lineage")
 
     batch_id = web_batch_id(
@@ -52,16 +58,16 @@ def publish_web_batch(batch, root=STAGING_DIR):
         raw_file = temp / "raw.csv.gz"
         quarantine_file = temp / "quarantine.csv.gz"
 
-        raw = write_gzip_csv(
+        raw = write_gzip_csv_rows(
             raw_file,
             RAW_FIELDS,
-            (serialize_accepted(r, batch_id) for r in accepted)
+            (serialize_accepted_row(r, batch_id) for r in accepted)
         )
 
-        quarantine = write_gzip_csv(
+        quarantine = write_gzip_csv_rows(
             quarantine_file,
             QUARANTINE_FIELDS,
-            (serialize_rejected(r, batch_id) for r in rejected)
+            (serialize_rejected_row(r, batch_id) for r in rejected)
         )
 
         raw["filename"] = "records.csv.gz"

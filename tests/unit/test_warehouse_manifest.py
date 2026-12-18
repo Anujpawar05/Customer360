@@ -1,4 +1,8 @@
-﻿import json
+import csv
+import gzip
+import hashlib
+import io
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -219,6 +223,112 @@ class TestWarehouseManifest(unittest.TestCase):
                 1,
                 len(RAW_FIELDS) + 1
             )
+
+    def _write_custom_object(self, key, raw_bytes, record_count):
+        target = self.root / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw_bytes)
+        return {
+            "filename": "records.csv.gz",
+            "object_key": key,
+            "record_count": record_count,
+            "size_bytes": len(raw_bytes),
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        }
+
+    def test_header_only_object_valid(self):
+        metadata = self.manifest["objects"]["quarantine"]
+        validate_object(
+            self.root,
+            metadata,
+            metadata["object_key"],
+            0,
+            len(QUARANTINE_FIELDS),
+        )
+
+    def test_missing_and_extra_csv_columns_rejected(self):
+        header_line = ",".join(RAW_FIELDS)
+        short_row = ",".join(["x"] * (len(RAW_FIELDS) - 1))
+        long_row = ",".join(["x"] * (len(RAW_FIELDS) + 1))
+
+        for name, csv_text in (
+            ("missing_col", f"{header_line}\n{short_row}\n"),
+            ("extra_col", f"{header_line}\n{long_row}\n"),
+        ):
+            key = f"raw/mobile/{name}/records.csv.gz"
+            buf = io.BytesIO()
+            with gzip.GzipFile(filename="", fileobj=buf, mode="wb", mtime=0) as gz:
+                gz.write(csv_text.encode("utf-8"))
+            metadata = self._write_custom_object(key, buf.getvalue(), 1)
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    ValueError, f"Invalid CSV record width: {key}"
+                ):
+                    validate_object(self.root, metadata, key, 1, len(RAW_FIELDS))
+
+    def test_quoted_commas_and_embedded_newlines_valid(self):
+        key = "raw/mobile/quoted/records.csv.gz"
+        row_values = ["fixture" for _ in RAW_FIELDS]
+        row_values[0] = '2019-10-01, "quoted"\nembedded-newline'
+        path = self.root / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.GzipFile(path, "wb", mtime=0) as gz:
+            with io.TextIOWrapper(gz, encoding="utf-8", newline="") as text:
+                writer = csv.writer(text, lineterminator="\n")
+                writer.writerow(RAW_FIELDS)
+                writer.writerow(row_values)
+        raw_bytes = path.read_bytes()
+        metadata = {
+            "filename": "records.csv.gz",
+            "object_key": key,
+            "record_count": 1,
+            "size_bytes": len(raw_bytes),
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        }
+        validate_object(self.root, metadata, key, 1, len(RAW_FIELDS))
+
+    def test_invalid_utf8_empty_header_and_corrupt_gzip_rejected(self):
+        header_bytes = (",".join(RAW_FIELDS) + "\n").encode("utf-8")
+        bad_utf8_csv = header_bytes + (",".join(["x"] * (len(RAW_FIELDS) - 1)) + ",\xff\n").encode("latin-1")
+        buf = io.BytesIO()
+        with gzip.GzipFile(filename="", fileobj=buf, mode="wb", mtime=0) as gz:
+            gz.write(bad_utf8_csv)
+        key_utf8 = "raw/mobile/bad_utf8/records.csv.gz"
+        meta_utf8 = self._write_custom_object(key_utf8, buf.getvalue(), 1)
+        with self.assertRaises(UnicodeDecodeError):
+            validate_object(self.root, meta_utf8, key_utf8, 1, len(RAW_FIELDS))
+
+        valid_gz = self.raw_path.read_bytes()
+        key_trunc = "raw/mobile/truncated/records.csv.gz"
+        meta_trunc = self._write_custom_object(key_trunc, valid_gz[:-4], 1)
+        with self.assertRaises((EOFError, gzip.BadGzipFile, OSError)):
+            validate_object(self.root, meta_trunc, key_trunc, 1, len(RAW_FIELDS))
+
+        key_badgz = "raw/mobile/not_gzip/records.csv.gz"
+        meta_badgz = self._write_custom_object(key_badgz, b"plain text not gzip", 1)
+        with self.assertRaises(gzip.BadGzipFile):
+            validate_object(self.root, meta_badgz, key_badgz, 1, len(RAW_FIELDS))
+
+        empty_buf = io.BytesIO()
+        with gzip.GzipFile(filename="", fileobj=empty_buf, mode="wb", mtime=0):
+            pass
+        key_empty = "raw/mobile/empty_csv/records.csv.gz"
+        meta_empty = self._write_custom_object(key_empty, empty_buf.getvalue(), 0)
+        with self.assertRaisesRegex(ValueError, f"Missing CSV header: {key_empty}"):
+            validate_object(self.root, meta_empty, key_empty, 0, len(RAW_FIELDS))
+
+    def test_invalid_object_fingerprint_format_rejected(self):
+        for bad_sha in ("invalid", "A" * 64, "a" * 63):
+            metadata = dict(self.manifest["objects"]["raw"], sha256=bad_sha)
+            with self.subTest(bad_sha=bad_sha):
+                with self.assertRaisesRegex(ValueError, "Invalid object checksum"):
+                    validate_object(
+                        self.root,
+                        metadata,
+                        metadata["object_key"],
+                        1,
+                        len(RAW_FIELDS),
+                    )
 
 
 if __name__ == "__main__":

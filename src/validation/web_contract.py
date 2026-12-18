@@ -10,6 +10,8 @@ SESSION_PATTERN = re.compile(
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{12}"
 )
+FRACTIONAL_SECONDS_OVERFLOW_PATTERN = re.compile(r"\.\d{7,}")
+ID_PATTERN = re.compile(r"[0-9]{1,19}")
 
 
 def validate_web_row(values):
@@ -37,7 +39,7 @@ def validate_web_row(values):
             timestamp.utcoffset() != timedelta(0)
             or timestamp.year != 2019
             or timestamp.month != 10
-            or re.search(r"\.\d{7,}", event_time)
+            or FRACTIONAL_SECONDS_OVERFLOW_PATTERN.search(event_time)
         ):
             errors.append("INVALID_TIMESTAMP")
 
@@ -54,7 +56,7 @@ def validate_web_row(values):
         ("CATEGORY_ID", category_id),
         ("USER_ID", user_id)
     ]:
-        if not re.fullmatch(r"[0-9]{1,19}", value):
+        if not ID_PATTERN.fullmatch(value):
             errors.append(f"INVALID_{name}")
         elif not 1 <= int(value) <= MAX_ID:
             errors.append(f"INVALID_{name}")

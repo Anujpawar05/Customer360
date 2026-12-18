@@ -4,8 +4,33 @@ import re
 from datetime import datetime, timezone
 
 
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+CONTRACT_VERSION_PATTERN = re.compile(r"\d+\.\d+")
+
+
+def make_web_occurrence_key(file_sha256: str):
+    """Build an independent occurrence-key function bound to one validated source SHA-256."""
+    if not SHA256_PATTERN.fullmatch(file_sha256):
+        raise ValueError("Invalid source SHA-256")
+
+    # Pre-hash the 69-byte prefix (> 64-byte SHA-256 block) once per source or batch.
+    base_copy = hashlib.sha256(
+        f"web:{file_sha256}:".encode("ascii")
+    ).copy
+
+    def compute(ordinal: int) -> str:
+        if type(ordinal) is not int or ordinal < 1:
+            raise ValueError("Invalid record ordinal")
+
+        digest = base_copy()
+        digest.update(b"%d" % ordinal)
+        return digest.hexdigest()
+
+    return compute
+
+
 def web_occurrence_key(file_sha256: str, ordinal: int) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if type(ordinal) is not int or ordinal < 1:
@@ -21,7 +46,7 @@ def web_batch_id(
     contract_version: str
 ) -> str:
 
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if (
@@ -31,7 +56,7 @@ def web_batch_id(
     ):
         raise ValueError("Invalid batch interval")
 
-    if not re.fullmatch(r"\d+\.\d+", contract_version):
+    if not CONTRACT_VERSION_PATTERN.fullmatch(contract_version):
         raise ValueError("Invalid contract version")
 
     locator = (
@@ -120,7 +145,7 @@ def crm_batch_id(
 
 
 def pos_occurrence_key(file_sha256: str, ordinal: int) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if type(ordinal) is not int or ordinal < 1:
@@ -152,7 +177,7 @@ def pos_batch_id(
     contract_version: str
 ) -> str:
 
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if (
@@ -162,7 +187,7 @@ def pos_batch_id(
     ):
         raise ValueError("Invalid batch interval")
 
-    if not re.fullmatch(r"\d+\.\d+", contract_version):
+    if not CONTRACT_VERSION_PATTERN.fullmatch(contract_version):
         raise ValueError("Invalid contract version")
 
     locator = (
@@ -180,7 +205,7 @@ def pos_batch_id(
     contract_version: str
 ) -> str:
 
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if (
@@ -190,7 +215,7 @@ def pos_batch_id(
     ):
         raise ValueError("Invalid batch interval")
 
-    if not re.fullmatch(r"\d+\.\d+", contract_version):
+    if not CONTRACT_VERSION_PATTERN.fullmatch(contract_version):
         raise ValueError("Invalid contract version")
 
     locator = (
@@ -202,7 +227,7 @@ def pos_batch_id(
 
 
 def mobile_occurrence_key(file_sha256: str, ordinal: int) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if type(ordinal) is not int or ordinal < 1:
@@ -233,7 +258,7 @@ def mobile_batch_id(
     contract_version: str
 ) -> str:
 
-    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+    if not SHA256_PATTERN.fullmatch(file_sha256):
         raise ValueError("Invalid source SHA-256")
 
     if (
@@ -243,7 +268,7 @@ def mobile_batch_id(
     ):
         raise ValueError("Invalid batch interval")
 
-    if not re.fullmatch(r"\d+\.\d+", contract_version):
+    if not CONTRACT_VERSION_PATTERN.fullmatch(contract_version):
         raise ValueError("Invalid contract version")
 
     locator = (

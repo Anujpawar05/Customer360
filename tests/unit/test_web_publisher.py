@@ -81,6 +81,60 @@ class TestWebPublisher(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 publish_web_batch(self.batch, directory)
 
+    def test_corrupted_or_mismatched_occurrence_key_rejected(self):
+        with TemporaryDirectory() as directory:
+            # Tampered key on the first record must be caught by independent recomputation.
+            tampered_first = [dict(row) for row in self.batch]
+            tampered_first[0]["source_occurrence_key"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(tampered_first, directory)
+
+            # Key from another source checksum or another ordinal must be rejected.
+            wrong_source = [dict(row) for row in self.batch]
+            wrong_source[1]["source_occurrence_key"] = web_occurrence_key("b" * 64, 2)
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(wrong_source, directory)
+
+            swapped_ordinal_key = [dict(row) for row in self.batch]
+            swapped_ordinal_key[1]["source_occurrence_key"] = web_occurrence_key("a" * 64, 1)
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(swapped_ordinal_key, directory)
+
+    def test_independent_lineage_verification_rejects_bad_batch_metadata(self):
+        with TemporaryDirectory() as directory:
+            mismatched_checksum = [dict(row) for row in self.batch]
+            mismatched_checksum[1]["source_file_sha256"] = "b" * 64
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(mismatched_checksum, directory)
+
+            non_sequential_ordinal = [dict(row) for row in self.batch]
+            non_sequential_ordinal[1]["source_record_ordinal"] = 3
+            non_sequential_ordinal[1]["source_occurrence_key"] = web_occurrence_key("a" * 64, 3)
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(non_sequential_ordinal, directory)
+
+            invalid_checksum = [dict(self.batch[0])]
+            invalid_checksum[0]["source_file_sha256"] = "invalid"
+            with self.assertRaisesRegex(ValueError, "Invalid source SHA-256"):
+                publish_web_batch(invalid_checksum, directory)
+
+            invalid_ordinal = [dict(self.batch[0])]
+            invalid_ordinal[0]["source_record_ordinal"] = 0
+            with self.assertRaisesRegex(ValueError, "Invalid record ordinal"):
+                publish_web_batch(invalid_ordinal, directory)
+
+            missing_key_with_bad_sha = [
+                {"source_file_sha256": "invalid", "source_record_ordinal": 1}
+            ]
+            with self.assertRaises(KeyError):
+                publish_web_batch(missing_key_with_bad_sha, directory)
+
+            nan_sha_batch = [
+                {"source_file_sha256": float("nan"), "source_record_ordinal": 1}
+            ]
+            with self.assertRaisesRegex(ValueError, "Invalid batch lineage"):
+                publish_web_batch(nan_sha_batch, directory)
+
 
 class _FailingTextStream:
 
@@ -256,3 +310,22 @@ class TestWebReaderAndPipelineFailures(unittest.TestCase):
             len(list((self.staging / "manifests" / "web").glob("*.json"))),
             2
         )
+
+    def test_read_web_batches_occurrence_key_deterministic_and_equivalent(self):
+        rows = [self.valid_row, self.valid_row, self.valid_row]
+        self._write_source(self._csv_bytes(rows))
+        p1, p2, _ = self._patch_reader_sources()
+        with p1, p2:
+            first_pass = [row for batch in read_web_batches(3, batch_size=2) for row in batch]
+            second_pass = [row for batch in read_web_batches(3, batch_size=2) for row in batch]
+
+        self.assertEqual(first_pass, second_pass)
+        self.assertEqual(len(first_pass), 3)
+        expected_sha = fingerprint(self.source)
+        for ordinal, record in enumerate(first_pass, start=1):
+            self.assertEqual(record["source_file_sha256"], expected_sha)
+            self.assertEqual(record["source_record_ordinal"], ordinal)
+            self.assertEqual(
+                record["source_occurrence_key"],
+                web_occurrence_key(expected_sha, ordinal),
+            )

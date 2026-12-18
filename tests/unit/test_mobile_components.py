@@ -1,4 +1,4 @@
-﻿import json
+import json
 import unittest
 from decimal import Decimal
 

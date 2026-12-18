@@ -6,7 +6,7 @@ from itertools import islice
 from src.ingestion.config import (
     WEB_SOURCE, SOURCE_MANIFEST, BATCH_SIZE
 )
-from src.utils.lineage import web_occurrence_key
+from src.utils.lineage import make_web_occurrence_key
 
 EXPECTED_HEADER = [
     "event_time",
@@ -72,6 +72,7 @@ def read_web_batches(limit, batch_size=BATCH_SIZE):
         if next(reader, None) != EXPECTED_HEADER:
             raise ValueError("Unexpected web source header")
 
+        occurrence_key = make_web_occurrence_key(checksum)
         batch = []
 
         for ordinal, row in enumerate(
@@ -80,9 +81,7 @@ def read_web_batches(limit, batch_size=BATCH_SIZE):
             batch.append({
                 "source_file_sha256": checksum,
                 "source_record_ordinal": ordinal,
-                "source_occurrence_key": web_occurrence_key(
-                    checksum, ordinal
-                ),
+                "source_occurrence_key": occurrence_key(ordinal),
                 "values": row
             })
 

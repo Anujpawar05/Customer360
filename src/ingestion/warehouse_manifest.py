@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import gzip
 import json
 import re
@@ -13,6 +13,8 @@ from src.utils.lineage import (
 )
 
 SOURCES = ("web", "crm", "pos", "mobile")
+
+CHECKSUM_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 BATCH_FUNCTIONS = {
     "web": web_batch_id,
@@ -36,8 +38,7 @@ def require(condition, message):
 def valid_checksum(value):
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[0-9a-f]{64}", value)
-        is not None
+        and CHECKSUM_PATTERN.fullmatch(value) is not None
     )
 
 
@@ -91,24 +92,19 @@ def validate_object(root, metadata, expected_key,
         reader = csv.reader(file, strict=True)
         header = next(reader, None)
 
-        require(
-            header is not None and len(header) > 0,
-            f"Missing CSV header: {expected_key}"
-        )
+        if not header:
+            raise ValueError(f"Missing CSV header: {expected_key}")
 
-        if expected_width is not None:
-            require(
-                len(header) == expected_width,
-                f"Header width mismatch: {expected_key}"
-            )
+        header_width = len(header)
+
+        if expected_width is not None and header_width != expected_width:
+            raise ValueError(f"Header width mismatch: {expected_key}")
 
         count = 0
 
         for row in reader:
-            require(
-                len(row) == len(header),
-                f"Invalid CSV record width: {expected_key}"
-            )
+            if len(row) != header_width:
+                raise ValueError(f"Invalid CSV record width: {expected_key}")
 
             count += 1
 
