@@ -159,8 +159,9 @@ class _FakeTransaction:
 
 class _FakeCursor:
 
-    def __init__(self, responses):
+    def __init__(self, responses, queries):
         self._responses = list(responses)
+        self._queries = queries
 
     def __enter__(self):
         return self
@@ -169,6 +170,7 @@ class _FakeCursor:
         return False
 
     def execute(self, query, params=None):
+        self._queries.append((query, list(params) if params is not None else None))
         return None
 
     def fetchall(self):
@@ -182,6 +184,7 @@ class _FakeConnection:
 
     def __init__(self, responses):
         self.responses = responses
+        self.queries = []
         self.tx = _FakeTransaction()
 
     def __enter__(self):
@@ -197,7 +200,7 @@ class _FakeConnection:
         return None
 
     def cursor(self, row_factory=None):
-        return _FakeCursor(self.responses)
+        return _FakeCursor(self.responses, self.queries)
 
 
 @contextlib.contextmanager
@@ -374,3 +377,54 @@ class TestCRMPipelineAndReaderFailures(unittest.TestCase):
             committed = commit_checkpoint(retry_id, self.root)
             self.assertEqual(committed["batch_id"], retry_id)
             self.assertNotEqual(baseline_checkpoint, checkpoint_path.read_bytes())
+
+    def test_crm_reader_24h_lookback_and_keyset_pagination(self):
+        previous_time = datetime(2019, 9, 2, 12, 30, 0, tzinfo=timezone.utc)
+        previous_watermark = (previous_time, "CRM0000005")
+        cutoff = datetime(2019, 9, 3, 12, 30, 0, tzinfo=timezone.utc)
+        expected_lower_bound = datetime(2019, 9, 1, 12, 30, 0, tzinfo=timezone.utc)
+
+        row_at_lower = {
+            **self.row,
+            "crm_customer_id": "CRM0000006",
+            "updated_at": expected_lower_bound,
+        }
+        row_at_cutoff = {
+            **self.row,
+            "crm_customer_id": "CRM0000007",
+            "updated_at": cutoff,
+        }
+        conn = _FakeConnection([[row_at_lower], [row_at_cutoff], []])
+
+        with _crm_modules() as (crm_reader, _):
+            batches = list(
+                crm_reader.read_crm_batches(
+                    conn,
+                    cutoff,
+                    previous_watermark=previous_watermark,
+                    batch_size=1,
+                )
+            )
+
+        self.assertEqual(batches, [[row_at_lower], [row_at_cutoff]])
+        self.assertEqual(len(conn.queries), 3)
+
+        first_sql, first_params = conn.queries[0]
+        self.assertIn("WHERE updated_at <= %s", first_sql)
+        self.assertIn("AND updated_at >= %s", first_sql)
+        self.assertIn("ORDER BY updated_at, crm_customer_id", first_sql)
+        self.assertNotIn("(updated_at, crm_customer_id)", first_sql)
+        self.assertEqual(first_params, [cutoff, expected_lower_bound, 1])
+
+        second_sql, second_params = conn.queries[1]
+        self.assertIn("(updated_at, crm_customer_id)", second_sql)
+        self.assertEqual(
+            second_params,
+            [cutoff, expected_lower_bound, expected_lower_bound, "CRM0000006", 1],
+        )
+
+        _, third_params = conn.queries[2]
+        self.assertEqual(
+            third_params,
+            [cutoff, expected_lower_bound, cutoff, "CRM0000007", 1],
+        )

@@ -1,17 +1,9 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from src.ingestion.crm_publisher import capture_crm_snapshot
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from datetime import datetime, timezone
-
-from src.ingestion.crm_publisher import (
-    capture_crm_snapshot,
-    iter_crm_archive
-)
+from src.ingestion.crm_checkpoint import commit_checkpoint
 from src.ingestion.crm_publisher import (
     capture_crm_snapshot,
     iter_crm_archive,
@@ -219,3 +211,60 @@ class TestCRMPublisher(unittest.TestCase):
                 publish_crm_snapshot(
                     metadata, self.cutoff, root=directory
                 )
+
+    def test_duplicate_crm_version_rejected(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_meta = capture_crm_snapshot(
+                lambda: iter([self.row]),
+                self.cutoff,
+                root=root
+            )
+            base_manifest = publish_crm_snapshot(
+                base_meta, self.cutoff, root=root
+            )
+            commit_checkpoint(base_manifest["batch_id"], root)
+            committed = {
+                path.relative_to(root).as_posix(): path.read_bytes()
+                for path in sorted(root.rglob("*"))
+                if path.is_file()
+            }
+            checkpoint_path = root / "checkpoints" / "crm.json"
+            checkpoint_bytes = checkpoint_path.read_bytes()
+
+            next_cutoff = self.cutoff + timedelta(days=2)
+            watermark = (self.cutoff, self.row["crm_customer_id"])
+            first = {**self.row, "updated_at": next_cutoff}
+            duplicate = {
+                **self.row,
+                "updated_at": next_cutoff,
+                "loyalty_tier": "Silver"
+            }
+            dup_meta = capture_crm_snapshot(
+                lambda: iter([first, duplicate]),
+                next_cutoff,
+                watermark,
+                root=root
+            )
+            dup_batch_id = dup_meta["batch_id"]
+
+            with self.assertRaisesRegex(RuntimeError, "Duplicate CRM version"):
+                publish_crm_snapshot(
+                    dup_meta, next_cutoff, watermark, root=root
+                )
+
+            self.assertFalse(
+                (root / "manifests" / "crm" / f"{dup_batch_id}.json").exists()
+            )
+            self.assertFalse(
+                (root / "raw" / "crm" / dup_batch_id / "records.csv.gz").exists()
+            )
+            self.assertFalse(
+                (root / "quarantine" / "crm" / dup_batch_id / "records.csv.gz").exists()
+            )
+            with self.assertRaises(FileNotFoundError):
+                commit_checkpoint(dup_batch_id, root)
+
+            self.assertEqual(checkpoint_bytes, checkpoint_path.read_bytes())
+            for rel_path, content in committed.items():
+                self.assertEqual(content, (root / rel_path).read_bytes())

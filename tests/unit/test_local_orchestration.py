@@ -1,3 +1,4 @@
+import ast
 import json
 from pathlib import Path
 import subprocess
@@ -226,6 +227,159 @@ class TestLocalOrchestration(unittest.TestCase):
                     {**parsed, "warehouse_statements_executed": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 summarize(CONF, plan_data, bad)
+
+    def test_dag_static_configuration_and_wiring(self):
+        """Static AST check of DAG metadata, timeouts, lazy imports, and TaskFlow wiring."""
+        dag_path = (
+            Path(__file__).resolve().parents[2]
+            / "airflow" / "dags" / "customer360_batch_pipeline.py"
+        )
+        tree = ast.parse(dag_path.read_text(encoding="utf-8"), filename=str(dag_path))
+
+        # No top-level src.* imports at DAG discovery time.
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertFalse(alias.name.startswith("src"))
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                self.assertFalse(node.module.startswith("src"))
+
+        dag_fn = next(
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "customer360_batch_pipeline"
+        )
+        dag_dec = dag_fn.decorator_list[0]
+        self.assertIsInstance(dag_dec, ast.Call)
+        dag_kwargs = {kw.arg: kw.value for kw in dag_dec.keywords}
+        self.assertEqual(ast.literal_eval(dag_kwargs["dag_id"]), "customer360_batch_pipeline")
+        self.assertIs(ast.literal_eval(dag_kwargs["schedule"]), None)
+        self.assertIs(ast.literal_eval(dag_kwargs["catchup"]), False)
+        self.assertEqual(ast.literal_eval(dag_kwargs["max_active_runs"]), 1)
+        self.assertEqual(ast.literal_eval(dag_kwargs["max_active_tasks"]), 1)
+        self.assertEqual(ast.literal_eval(dag_kwargs["default_args"]), {"retries": 0})
+
+        tasks = [n for n in dag_fn.body if isinstance(n, ast.FunctionDef)]
+        self.assertEqual(
+            [t.name for t in tasks],
+            ["preflight", "validate_staged_batches", "parse_transformations", "confirm_dry_run"],
+        )
+        expected_timeouts = {
+            "preflight": 2,
+            "validate_staged_batches": 15,
+            "parse_transformations": 5,
+            "confirm_dry_run": 2,
+        }
+        for task_fn in tasks:
+            dec = task_fn.decorator_list[0]
+            self.assertIsInstance(dec, ast.Call)
+            kw = {item.arg: item.value for item in dec.keywords}
+            self.assertIs(ast.literal_eval(kw["multiple_outputs"]), False)
+            timeout_call = kw["execution_timeout"]
+            self.assertIsInstance(timeout_call, ast.Call)
+            self.assertEqual(timeout_call.func.id, "timedelta")
+            self.assertEqual(
+                {k.arg: ast.literal_eval(k.value) for k in timeout_call.keywords},
+                {"minutes": expected_timeouts[task_fn.name]},
+            )
+
+        # parse_transformations wrapper explicitly guards on plan["status"] == "PLAN_VERIFIED".
+        parse_task = next(t for t in tasks if t.name == "parse_transformations")
+        guards = [n for n in parse_task.body if isinstance(n, ast.If)]
+        self.assertTrue(
+            any(
+                "PLAN_VERIFIED" in ast.dump(g.test)
+                and any(isinstance(s, ast.Raise) for s in g.body)
+                for g in guards
+            )
+        )
+
+        # Exact TaskFlow dependency edges via positional arguments.
+        wiring = [
+            stmt for stmt in dag_fn.body
+            if isinstance(stmt, (ast.Assign, ast.Expr))
+        ]
+        calls = []
+        for stmt in wiring:
+            val = stmt.value
+            self.assertIsInstance(val, ast.Call)
+            calls.append((
+                val.func.id,
+                [arg.id for arg in val.args],
+            ))
+        self.assertEqual(
+            calls,
+            [
+                ("preflight", []),
+                ("validate_staged_batches", ["settings"]),
+                ("parse_transformations", ["settings", "plan"]),
+                ("confirm_dry_run", ["settings", "plan", "parsed"]),
+            ],
+        )
+
+    def test_missing_or_none_conf_rejected_and_invalid_plan_blocked(self):
+        for bad_conf in (None, {}):
+            with self.subTest(bad_conf=bad_conf):
+                with self.assertRaises(ValueError):
+                    preflight(bad_conf, self.root, self.dbt)
+                with self.assertRaises(ValueError):
+                    validate_staged_batches(
+                        bad_conf, self.root,
+                        lambda **kw: self.fail("Planner must not be called"),
+                    )
+                with patch("src.orchestration.local_validation.subprocess.run") as mocked:
+                    with self.assertRaises(ValueError):
+                        parse_transformations(bad_conf, self.root, self.dbt)
+                    mocked.assert_not_called()
+
+        plan_data = validate_staged_batches(CONF, self.root, lambda **kw: self.plans)
+        parsed = {
+            **CONF, **inspect_manifest(sample_manifest()), "status": "DBT_PARSE_VERIFIED",
+            "warehouse_statements_executed": 0, "executed_data_tests": 0,
+        }
+        for bad_plan in ({**plan_data, "status": "FAILED"}, {"status": "ERROR"}, {}):
+            with self.subTest(bad_plan=bad_plan), self.assertRaises(ValueError):
+                summarize(CONF, bad_plan, parsed)
+
+    def test_parse_timeout_cleans_up_temp_dir(self):
+        seen_paths = []
+
+        def fake_timeout(args, **kwargs):
+            seen_paths.append(Path(args[args.index("--profiles-dir") + 1]))
+            seen_paths.append(Path(args[args.index("--target-path") + 1]))
+            raise subprocess.TimeoutExpired(cmd=args, timeout=180)
+
+        with patch("src.orchestration.local_validation.subprocess.run", side_effect=fake_timeout):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                parse_transformations(CONF, self.root, self.dbt)
+
+        self.assertEqual(len(seen_paths), 2)
+        for path in seen_paths:
+            self.assertFalse(path.exists())
+
+    def test_parse_malformed_manifest_cleans_up_temp_dir(self):
+        seen_paths = []
+
+        def fake_corrupt_manifest(args, **kwargs):
+            profiles = Path(args[args.index("--profiles-dir") + 1])
+            target = Path(args[args.index("--target-path") + 1])
+            seen_paths.extend([profiles, target])
+            target.mkdir()
+            (target / "manifest.json").write_text("{not valid json", encoding="utf-8")
+
+        with patch(
+            "src.orchestration.local_validation.subprocess.run",
+            side_effect=fake_corrupt_manifest,
+        ):
+            with self.assertRaises(json.JSONDecodeError):
+                parse_transformations(CONF, self.root, self.dbt)
+
+        self.assertEqual(len(seen_paths), 2)
+        for path in seen_paths:
+            self.assertFalse(path.exists())
+
+        plan_data = validate_staged_batches(CONF, self.root, lambda **kw: self.plans)
+        with self.assertRaises(ValueError):
+            summarize(CONF, plan_data, {"status": "FAILED"})
 
 
 if __name__ == "__main__":
