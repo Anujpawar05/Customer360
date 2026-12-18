@@ -3,7 +3,7 @@
 -r requirements.txt
 
 # Automated test runner (tests/ use stdlib unittest.TestCase and execute via pytest)
-pytest==8.4.2
+pytest==9.0.3
 
 # Optional process RSS/CPU polling fallback in src/validation/benchmark_harness.py
 psutil==7.0.0

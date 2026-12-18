@@ -8,5 +8,5 @@ psutil==7.0.0
 psycopg==3.3.10
 psycopg-binary==3.3.10
 Pygments==2.21.0
-pytest==8.4.2
+pytest==9.0.3
 tzdata==2026.6
