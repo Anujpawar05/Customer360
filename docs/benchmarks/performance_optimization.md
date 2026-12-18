@@ -90,8 +90,8 @@ The Step 10.4 `cProfile` profiles documented in [performance_baseline.md](perfor
   - Original web sessions (`rees46/benchmarks/compare_10_5_6_20261218T131317Z/orig_artifacts/`): `session_20261218T131327Z_a6e3ed` (full), `session_20261218T133238Z_97803a` (`1M #2`), `session_20261218T133441Z_3d93a6` (`1M #3`)
   - Optimized web sessions (`rees46/benchmarks/`): `session_20261218T132408Z_ec44b3` (full), `session_20261218T133345Z_61b8fa` (`1M #2`), `session_20261218T133548Z_391a8a` (`1M #3`)
   - Warehouse recovery logs (`rees46/benchmarks/compare_10_5_6_20261218T131317Z/`): `warehouse_recovery_{orig,opt}_{1,2,3}.log` (`warehouse_orig_1.log` preserved as failed historical trace).
-- **Host reproduction commands** (local gitignored harness):
-  ```powershell
+- **Host reproduction commands** (from the repository root, using the local gitignored harness):
+  ```bash
   python -B -m src.validation.benchmark_harness
   python -B -m src.validation.benchmark_harness --limits 1000000
   python -B -c "import json; from src.orchestration.local_validation import validate_staged_batches; print(json.dumps(validate_staged_batches({'mode':'LOCAL_DRY_RUN','identity_knowledge_cutoff_utc':'2026-12-17T15:24:57.387293Z'}), sort_keys=True))"

@@ -85,6 +85,8 @@ rather than silently modifying existing integration tables.
 - detect_payload_conflicts
 - incremental_source_records
 - generate_schema_name
+- identity_knowledge_cutoff (added in Phase 06)
+- resolve_activity_dimensions (added in Phase 06)
 
 ## 8. Downstream Audit Ledger
 
@@ -197,46 +199,25 @@ Registered dbt tests have not been executed in Snowflake.
 - Preserve real and synthetic data provenance.
 - No fabricated product or store attributes.
 
-## 14. Known Limitations
+## 14. Known Limitations (Phase 05 Historical Baseline & Current Scope)
 
-- Snowflake SQL and MERGE runtime behaviour remain unverified.
-- Production schema routing requires final configuration.
-- Mandatory pre-merge checks and existing-target uniqueness
-  checks require orchestration integration.
-- Stable run-level batch selection and single-writer execution
-  require orchestration enforcement.
-- Atomic downstream publication and recovery remain pending.
-- Future input contract enforcement requires continued testing.
-- Product attribute enrichment is limited by the published
-  web sample.
-- Local behavioural checks are not persistent regression tests.
-- Customer-dependent dimensions and facts remain pending.
+- Snowflake SQL, `MERGE`, and runtime `dbt run` / `dbt build` / `dbt test` behaviour remain unverified in live Snowflake.
+- Production schema routing targets (`target.name == 'offline'` override in `generate_schema_name.sql`) and live warehouse role configuration remain deferred to authorized cloud deployment.
+- Atomic downstream publication (`DOWNSTREAM_BATCH_AUDIT`) and single-writer production serialization remain gated on live Snowflake/Airflow production enablement.
+- Product attribute enrichment (`dim_product`) is bounded by the `10,000`-record published web sample (`4,148` distinct web products vs `121,528` cross-channel products).
+- *(Historical note from 2026-12-09)*: At the initial Phase 05 checkpoint (`12` models, `110` dbt tests), customer-dependent dimensions and facts were still pending; those models (`bridge_customer_identity`, `dim_customer`, facts, and marts) were subsequently implemented and locally verified in Phases 06–08 as documented in the sections below and [customer360_dimensional_model.md](customer360_dimensional_model.md).
 
 ## 15. Implementation Status
 
-Implemented and locally verified:
+### Historical Phase 05 Checkpoint (2026-12-09)
 
-- Four staging models.
-- Four incremental integration models.
-- Four independent dimensions.
-- Six reusable macros.
-- Six registered sources.
-- Downstream audit DDL.
-- 110 registered dbt data tests.
+At Phase 05 closure, `12` independent models (`4` staging, `4` incremental integration, `4` independent dimensions), `6` macros, `6` sources, `110` registered dbt tests, and `171` Python tests were verified locally (`0.99 s`), prior to identity resolution, facts, and marts.
 
-Pending identity resolution:
+### Reconciled Current Implementation Scope (Through Step 10.7 / 11.3)
 
-- bridge_customer_identity
-- dim_customer (SCD2)
-- fact_events
-- fact_transactions
-- fact_sessions
-
-The local independent transformation checkpoint does not
-represent complete warehouse deployment or full Phase 05
-functional completion.
-
-Verification date: 2026-12-09.
+- **Locally verified implementation**: `6` dbt sources, `27` dbt models (`4` STAGING, `12` INTEGRATION including bitemporal `bridge_customer_identity`, `8` CORE dimensions/facts, `3` MARTS candidate tables), `8` macros, and `243` registered dbt data tests (`195` YAML + `48` singular tests) verified via offline `dbt parse` (`DBT_PARSE_VERIFIED`), Airflow `3.4.1` `LOCAL_DRY_RUN_VERIFIED` orchestration, SQLite/Jinja integration suites, and CI (`355` passed / `0` skipped on Linux CI; `354` passed / `1` symlink privilege skip on non-elevated Windows).
+- **Synthetic demonstrations**: Held-out `415`-identity SQLite accuracy suite (`100%` precision, `99.3388%` recall), synthetic CRM/POS/mobile inputs (`1.70M` rows), and the SQLite/CSV Power BI report (`Customer360_Synthetic_Demo.pbix`).
+- **Cloud-deferred execution & V2 streaming**: Live Snowflake compilation/execution, AWS S3 transfers, runtime warehouse `dbt test` execution, production Power BI Snowflake refresh, and V2 real-time streaming remain deferred (`INR 0`).
 
 ## Identity evidence
 

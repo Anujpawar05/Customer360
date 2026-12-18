@@ -1,4 +1,4 @@
-﻿# Customer360 - CRM Ingestion Pipeline
+# Customer360 - CRM Ingestion Pipeline
 
 ## 1. Objective
 
@@ -156,20 +156,15 @@ CRM0000003
 - The 24-hour lookback does not guarantee capture of arbitrarily
   late updates or every intermediate customer version.
 - Empty-source testing used a simulated empty iterator.
-- Downstream warehouse deduplication and SCD Type 2 processing
-  remain separate implementation responsibilities.
+- Downstream warehouse deduplication (`int_crm_versions`) and SCD Type 2 processing (`dim_customer`) are implemented in `dbt_project/` and verified locally offline/SQLite, but remain unexecuted in live Snowflake.
 - Local filesystem immutability is enforced by application
   behaviour rather than cloud object-lock policies.
-- Production-scale concurrency and cloud deployment have not
-  been validated by these tests.
+- Production-scale concurrency, non-interactive production CRM secret automation, cloud deployment, and V2 streaming have not been validated by these tests.
 
 ## 14. Implementation Status
 
-CRM extraction, publication, checkpoint management and
-local replay verification are complete.
+- **Locally verified implementation**: CRM extraction (`crm_reader.py`), archive/raw/quarantine publication, atomic checkpoint management, replay/lookback regression coverage, downstream `validate_staged_batches` planning, Airflow `3.4.1` `LOCAL_DRY_RUN` orchestration, and downstream dbt SQL (`stg_crm_customers`, `int_crm_versions`, identity resolution, `dim_customer`) are implemented and verified locally (`2` committed CRM batches, `200,000` staged records).
+- **Synthetic demonstrations**: CRM source data (`100,000` baseline + `100,000` incremental records) is synthetic, generated locally for pipeline and dimensional testing.
+- **Cloud-deferred execution & V2 streaming**: Live AWS S3 staging, Snowflake `COPY INTO` / `dbt run` execution, scheduled production Airflow triggers, and V2 real-time CRM streaming remain deferred (`INR 0`).
 
-Temporary transfer workspaces have been removed after
-verification against permanent staging.
-
-Airflow orchestration and downstream warehouse integration
-remain subject to the approved project roadmap.
+Historical Phase 04 temporary transfer workspaces were removed after verification against permanent staging (recorded checkpoint verification: `2026-12-07`, `62/62` unit tests at that milestone).

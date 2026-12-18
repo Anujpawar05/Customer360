@@ -23,11 +23,11 @@ connection, live warehouse reconciliation and publication remain open.
 
 ## 2. Dataset generation and verification
 
-From the repository root in PowerShell:
+From the repository root using your active Python `3.13` environment:
 
-```powershell
-& 'D:\Anaconda\python.exe' -B -m pytest -p no:cacheprovider tests/integration/test_power_bi_demo.py -q
-& 'D:\Anaconda\python.exe' -B dashboards/power_bi/generate_demo.py --output D:\Projects\Customer360_BI_Demo
+```bash
+python -B -m pytest -p no:cacheprovider tests/integration/test_power_bi_demo.py -q
+python -B dashboards/power_bi/generate_demo.py --output ../Customer360_BI_Demo
 ```
 
 Use a **new** directory outside the repository; existing directories are

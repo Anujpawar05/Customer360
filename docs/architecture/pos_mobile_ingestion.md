@@ -1,4 +1,4 @@
-﻿# Customer360 - POS and Mobile Ingestion Pipelines
+# Customer360 - POS and Mobile Ingestion Pipelines
 
 ## 1. Objective
 
@@ -182,24 +182,18 @@ Execution time is environment-specific.
 
 - Concurrent publication has not been verified.
 - Recovery tests simulate interrupted publication.
-- Reader file-I/O negative-path coverage is incomplete.
+- Negative-path regression tests for reader I/O failures, invalid UTF-8 input decoding, and partial-batch recovery were added in Step 10.2.1; malformed UTF-8 input raises decoding errors cleanly before batch emission rather than quarantining corrupted byte sequences.
 - Source modification during extraction is not fully guarded.
-- Invalid UTF-8 mobile input is not quarantined.
-- Cross-record quality constraints require downstream validation.
+- Cross-record quality constraints require downstream validation (implemented in dbt staging/integration tests; unexecuted in Snowflake).
 - Mobile physical CSV record counts were independently verified.
 - POS publication counts were verified through manifests and
   prior routing checks.
 - Cross-source isolation uses file paths, sizes and timestamps
   rather than complete checksum verification.
-- AWS S3 and Snowflake production integration remain pending.
+- AWS S3, Snowflake production integration, and V2 streaming remain deferred.
 
 ## 15. Implementation Status
 
-POS local ingestion: Completed and verified.
-
-Mobile local ingestion: Completed and verified.
-
-Both pipelines are ready for subsequent orchestration and
-warehouse integration work, subject to the approved roadmap.
-
-Verified using developer-supplied local execution results.
+- **Locally verified implementation**: POS and Mobile batch ingestion (`500,000` POS lines across `5` batches; `1,000,000` Mobile events across `10` batches; `45` immutable staging files), downstream manifest planning, Airflow `3.4.1` `LOCAL_DRY_RUN` orchestration, and downstream dbt transformations (`27` models, `243` registered data tests) are implemented and verified locally. *(Historical Phase 04.4 verification on `2026-12-08`: `128/128` unit tests in `0.500 s`.)*
+- **Synthetic demonstrations**: POS and Mobile datasets are synthetic local datasets (`0` rejected baseline records) and feed the offline SQLite/Power BI demonstration (`Customer360_Synthetic_Demo.pbix`).
+- **Cloud-deferred execution & V2 streaming**: AWS S3 publication, Snowflake `COPY INTO` / `VARIANT` runtime checks, live dbt execution, and V2 real-time mobile event streaming remain deferred (`INR 0`).

@@ -1,4 +1,4 @@
-﻿# Customer360 - Warehouse Ingestion Integration
+# Customer360 - Warehouse Ingestion Integration
 
 ## 1. Objective
 
@@ -42,11 +42,13 @@ Storage integration: C360_S3_INT
 | 09_file_formats.sql | Source-compatible CSV formats |
 | 10_external_stages.sql | Source-specific external stages |
 | 11_copy_into.sql | Explicit loading mappings |
-| 12_ingestion_audit.sql | Durable batch audit table |
+| 12_ingestion_audit.sql | Durable ingestion batch audit table |
+| 13_downstream_batch_audit.sql | Downstream transformation batch audit table |
 | warehouse_manifest.py | Manifest and object validation |
 | warehouse_planner.py | Deterministic loading plans |
 | warehouse_replay.py | Replay and conflict decisions |
 | warehouse_loader.py | Transaction-aware loading controller |
+| local_validation.py | Airflow dry-run planning and offline dbt parse gate |
 
 ## 5. Raw Table Mapping
 
@@ -211,30 +213,17 @@ Regression suite completion confirmed by the developer.
 
 ## 16. Known Limitations
 
-- Snowflake SQL compilation and runtime execution are pending.
-- Actual COPY and audit transaction atomicity is unverified.
-- Concurrent loading prevention requires orchestration controls.
+- Snowflake SQL compilation and live runtime execution (`COPY INTO`, `MERGE`, `VARIANT` parsing, audit atomicity) are deferred pending authorized cloud access.
+- Concurrent loading prevention requires orchestration serialization controls.
 - Ambiguous commit recovery remains unimplemented.
-- Remote S3 object integrity verification remains pending.
+- Remote S3 object integrity verification remains deferred (`INR 0` cloud budget).
 - Warehouse reconciliation checks counts, not full content equality.
-- CRM watermark semantics and archive receipt validation remain
-  outside the shared warehouse manifest validator.
+- CRM watermark semantics and archive receipt validation remain outside the shared warehouse manifest validator.
 - Expired native load metadata requires a controlled recovery policy.
-- Mobile VARIANT reconstruction requires runtime validation.
-- S3 deployment and Snowflake IAM trust configuration remain pending.
-- SQL templates require authorized deployment configuration.
+- S3 deployment, Snowflake IAM trust configuration, and production SQL deployment remain deferred.
 
 ## 17. Implementation Status
 
-Local warehouse ingestion implementation: Completed.
-
-Manifest validation and deterministic planning: Verified.
-
-Replay decisions: Verified using controlled warehouse states.
-
-Transactional loading controller: Mock-tested.
-
-Cloud deployment and production execution: Deferred.
-
-Verification evidence is based on developer-supplied local
-execution results and completion confirmations.
+- **Locally verified implementation**: Manifest containment/integrity validation (`warehouse_manifest.py`, hardened in Step 10.6.4 and optimized in Step 10.5.4), deterministic load planning (`18` manifests, `38` objects, `1,710,000` accepted records), mock-tested replay/loader logic, and Airflow `3.4.1` `LOCAL_DRY_RUN` orchestration (`validate_staged_batches`, plan SHA-256 `b60bfe0618fecea2b48c627330277ec7b8f0be81d6e064c058c592fab62e6aa1` at pinned cutoff `2026-12-17T15:24:57.387293Z`) are complete locally. *(Historical Phase 05 checkpoint prior to pinned cutoff and orchestration wrapper: `171` Python tests and plan SHA-256 `3dc55277f9d85b880d1737bdfd8cf4c683167f9150984d5ac49446d3573e3880`.)*
+- **Synthetic demonstrations**: Committed staging consists of `10,000` real REES46 web events plus `1,700,000` synthetic CRM/POS/mobile records (`1,710,000` total across `59` protected local staging files).
+- **Cloud-deferred execution & V2 streaming**: Cloud AWS S3 uploads, Snowflake warehouse loading (`0` statements executed), live production scheduling, and V2 streaming ingestion remain deferred (`INR 0`).

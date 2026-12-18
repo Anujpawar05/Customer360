@@ -1,458 +1,224 @@
-# Customer360
+# Customer360 — Omnichannel Customer Data Platform & AI Feature Pipeline
 
-### Omnichannel Customer Data Platform & AI Feature Pipeline
+[![Customer360 CI](https://github.com/Anujpawar05/End-to-End-Omnichannel-Customer-360-Real-Time-Recommendation-Pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Anujpawar05/End-to-End-Omnichannel-Customer-360-Real-Time-Recommendation-Pipeline/actions/workflows/ci.yml)
 
-Customer360 is an end-to-end data platform designed to unify customer interactions across e-commerce websites, CRM systems, physical stores and mobile applications.
+**Customer360** is an end-to-end local V1 data engineering platform unifying batch customer activity across e-commerce web events, CRM profile history, offline point-of-sale (POS) lines, and mobile application events into a bitemporal identity bridge, an SCD Type 2 dimensional warehouse model, single-cutoff analytical/AI feature marts, and a synthetic Power BI showcase.
 
-It combines scalable data ingestion, cloud warehousing, customer identity resolution, dimensional modelling and analytics to create a trusted foundation for customer intelligence, personalization and AI applications.
+> **Scope & Spend Disclosure (`INR 0` Cloud Budget):** All Python ingestion engines, deterministic contracts, warehouse manifest planning, Airflow `3.4.1` `LOCAL_DRY_RUN` orchestration, `27` dbt SQL models / `243` registered data tests (verified via offline `dbt parse` and Jinja2/SQLite execution), performance benchmarks, Terraform/Snowflake DDL definitions, security auditing, and GitHub Actions CI are **implemented and verified locally**. Live AWS S3 deployment, live Snowflake execution (`COPY INTO` / `MERGE` / `dbt run` / `dbt test`), live Power BI Snowflake refresh, and V2 streaming remain **cloud-deferred**.
 
-The platform follows a batch-first ELT architecture, with a planned streaming extension for near-real-time customer updates.
+---
 
-> **Project Status:** Active Development. The following architecture describes the complete target platform. Implemented capabilities and measured results are documented below.
+## 1. Business Problem, Objectives & Engineering Approach
 
-## What it does
+Fragmented customer interactions across web clickstreams, CRM databases, store POS terminals, and mobile apps routinely break analytics and machine learning pipelines through duplicated events, inconsistent timestamps, silent identity collisions, and temporal data leakage.
 
-- Integrates customer data from CSV files, PostgreSQL databases and JSONL event sources.
-- Validates incoming records using structured data contracts and routes invalid records to quarantine.
-- Uses deterministic identifiers, SHA-256 checksums and batch manifests for data lineage and replay-safe ingestion.
-- Stores source data in AWS S3 and loads it into Snowflake through secure storage integration.
-- Uses dbt for data standardization, incremental transformations and dimensional modelling.
-- Resolves customer identities across web, CRM, mobile and offline channels.
-- Maintains historical customer attributes using Slowly Changing Dimensions Type 2.
-- Uses Apache Airflow for workflow orchestration, scheduling, retries and failure recovery.
-- Produces governed analytical datasets for Power BI and AI feature engineering.
-- Extends toward real-time processing using Kafka and Snowpipe Streaming.
+Customer360 addresses these problems with four engineering principles:
 
-## Architecture
+1. **Deterministic & Replay-Safe Ingestion**: Separate SHA-256 `source_occurrence_key` (event-row identity) from `business_key` and `batch_id`, publishing immutable compressed `.csv.gz` objects via same-volume `os.link` before committing manifests so retries never duplicate or overwrite data.
+2. **Conservative Bitemporal Identity Resolution**: Match channel identifiers strictly within verified token types (`web` `user_id`, `pos` `loyalty_id`, `mobile` `@example.invalid` email against CRM versions) across `[valid_from, valid_to)` and `[known_from, known_to)`, freezing ambiguous or conflicting claims into `CONFLICT` instead of fabricating merges.
+3. **Leakage-Safe Dimensional & Feature Modeling**: Reconstruct SCD Type 2 `dim_customer` and three `CORE` facts as-of activity timestamps using a pinned `identity_knowledge_cutoff_utc`, separating real web observations from synthetic data and synthetic POS line amounts from digital event prices.
+4. **Fail-Closed Verification & Zero-Spend Cloud Readiness**: Enforce `243` error-level dbt data tests, path-containment validation, Snowflake resource monitor `DO SUSPEND_IMMEDIATE` + timeouts (`1800 s` / `300 s`), S3 versioning + incomplete-multipart cleanup, and `pip-audit`-gated CI before any cloud provisioning.
+
+---
+
+## 2. Verified Engineering Highlights
+
+- **42.45 million** (`42,448,764`) real historical REES46 October 2019 web events profiled (`5.67 GB`, `0` malformed row widths) locally and available for batch processing.
+- **10 million** (`10,000,000`) web events benchmarked end-to-end across `100` batches with **`0` rejected records** and byte-identical gzip output parity.
+- **24.88% lower `10M` benchmark wall time** (`454.60 s` → `341.49 s`) and **33.12% higher throughput** (`21,997.30` → `29,283.51` rec/s) achieved cleanly in Phase 10.5 paired comparisons (`-19.27%` median wall time across `n = 3` runs at `1M`).
+- **18 validated batches & 1.71 million (`1,710,000`) accepted staged records** (`10,000` real web + `200,000` synthetic CRM + `500,000` synthetic POS + `1,000,000` synthetic Mobile across `59` protected staging files; `plan_sha256: b60bfe0618fecea2b48c627330277ec7b8f0be81d6e064c058c592fab62e6aa1`).
+- **27 dbt models, 6 dbt sources & 243 registered data tests** (`195` schema/column tests + `48` singular SQL tests) compiled cleanly via offline `dbt parse` inside the Airflow `3.4.1` `LOCAL_DRY_RUN` DAG (`0` executed Snowflake statements / `0` live data tests).
+- **355 passing Linux regression tests** (`0` skipped, `209` subtests) in `requirements-linux.lock` & GitHub Actions CI (`354 passed, 1 skipped` on non-elevated Windows `WinError 1314`).
+- **Zero known Python lockfile CVEs** (`114` pinned dependencies across `4` lockfiles audited with `pip-audit 2.10.1`; remediated `CVE-2025-71176`) and green static Terraform `1.17.2` / Docker Compose CI validation (`34 s` CI run).
+
+---
+
+## 3. Architecture
+
+The diagram below explicitly separates **locally implemented & verified** components from **prepared cloud-deferred** SQL/Terraform artifacts and **V2 streaming extensions**:
 
 ```mermaid
 flowchart TD
-    subgraph Sources[Data Sources]
-        WEB[REES46 Web Events]
-        CRM[PostgreSQL CRM]
-        POS[Offline POS CSV]
-        APP[Mobile JSONL]
+    subgraph LocalSources["Data Sources (Local Verification Set)"]
+        WEB["REES46 Web CSV (42.45M available / 10K staged / 10M benchmarked)"]
+        CRM["Synthetic PostgreSQL CRM (200K across 2 batches)"]
+        POS["Synthetic Offline POS CSV (500K across 5 batches)"]
+        APP["Synthetic Mobile JSONL (1M across 10 batches)"]
     end
 
-    WEB --> ING[Python Ingestion Engine]
+    WEB --> ING["Python Ingestion Engine & Contract Validators"]
     CRM --> ING
     POS --> ING
     APP --> ING
 
-    ING --> DQ[Data Validation and Lineage]
+    ING -->|"Accepted (1.71M) & Manifests (18)"| STG_LOCAL["Local S3-Emulated Staging (59 Protected Files)"]
+    ING -->|"Quarantine on Violation"| Q_LOCAL["Local Quarantine Objects"]
 
-    DQ -->|Accepted| S3[AWS S3 RAW and Archive]
-    DQ -->|Rejected| Q[S3 Quarantine]
-    DQ --> M[Batch Manifests]
+    STG_LOCAL --> PLAN["Warehouse Manifest Validator & Planner (PLAN_VERIFIED)"]
+    AF["Apache Airflow 3.4.1 Docker Stack (LOCAL_DRY_RUN)"] --> PLAN
+    AF --> DBT_PARSE["Offline dbt Parse Gate (27 Models / 243 Tests Registered)"]
 
-    S3 --> LOAD[Storage Integration and COPY INTO]
-    M -.-> LOAD
-
-    subgraph Warehouse[Snowflake Data Warehouse]
-        RAW[RAW] --> STG[STAGING]
-        STG --> INT[INTEGRATION - Identity Resolution]
-        INT --> CORE[CORE - Dimensions and Facts]
-        CORE --> MART[MARTS - Customer360 and AI Features]
-        AUDIT[AUDIT - Monitoring and Quality]
+    subgraph VerifiedSQL["SQL Models & Logic (Verified via dbt parse + Jinja2/SQLite)"]
+        DBT_STG["STAGING Views (4)"] --> DBT_INT["INTEGRATION & Bitemporal Identity Bridge (12)"]
+        DBT_INT --> DBT_CORE["CORE SCD2 dim_customer, 4 Dims, 3 Facts (8)"]
+        DBT_CORE --> DBT_MARTS["MARTS Candidate Tables: 360, Segments, Features (3)"]
     end
 
-    LOAD --> RAW
+    DBT_MARTS -.->|"Rendered Mart SQL"| PBI_DEMO["Power BI Synthetic SQLite Demo (.pbix, 600 Customers)"]
 
-    MART --> BI[Power BI Analytics]
-    MART --> AI[AI Feature Pipeline]
+    subgraph CloudDeferred["Cloud-Deferred Infrastructure & Live Execution (INR 0)"]
+        TF_S3["AWS S3 + IAM (Terraform Static Validated)"]
+        SF_LIVE["Snowflake RAW / STAGING / CORE / MARTS / AUDIT (COPY INTO, dbt run/test)"]
+        BI_LIVE["Live Snowflake Power BI Refresh"]
+        TF_S3 -.-> SF_LIVE -.-> BI_LIVE
+    end
 
-    AI -.-> ML[Future Churn and Recommendation Models]
+    subgraph V2Stream["Deferred Beyond V1"]
+        KAFKA["Apache Kafka + Snowpipe Streaming"]
+    end
 
-    AF[Apache Airflow] -.-> ING
-    AF -.-> LOAD
-    AF -.-> STG
-    AF -.-> AUDIT
+    STG_LOCAL -.->|"Prepared Template (Deferred)"| TF_S3
+    PLAN -.->|"Prepared COPY Templates (0 Executed)"| SF_LIVE
+    DBT_MARTS -.->|"Production Serving (Deferred)"| SF_LIVE
 ```
-
-Python handles source extraction and validation, while Snowflake and dbt perform analytical transformations. Apache Airflow coordinates the workflow, Terraform manages AWS infrastructure definitions, and Docker provides a reproducible local development environment.
-
-## Technology Stack
-
-| Technology | Purpose |
-| --- | --- |
-| Python | Data ingestion, validation and processing |
-| SQL | Data transformation and analytical modelling |
-| PostgreSQL | Operational CRM data source |
-| AWS S3 | Raw data storage and archival |
-| AWS IAM | Secure cloud access management |
-| Snowflake | Cloud data warehouse |
-| dbt Core | Transformations, incremental models and snapshots |
-| Apache Airflow | Pipeline orchestration and monitoring |
-| Terraform | Infrastructure as Code |
-| Docker Compose | Containerized development environment |
-| Power BI | Customer analytics and visualization |
-| Kafka | Planned event streaming extension |
-| Snowpipe Streaming | Planned streaming ingestion |
-| Git & GitHub | Version control |
-| GitHub Actions | Planned CI/CD |
-| unittest / pytest | Automated testing |
-
-## Data Sources
-
-| Data Source | Format | Target Records |
-| --- | --- | ---: |
-| E-commerce web events | CSV | 10,000,000 |
-| Customer CRM profiles | PostgreSQL | 100,000 |
-| Offline POS transactions | CSV | 500,000 |
-| Mobile application events | JSONL | 1,000,000 |
-| **Total** | | **11,600,000** |
-
-The project uses the [REES46 E-commerce Behavior Dataset](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store), whose original October 2019 file contains approximately 42.45 million real historical events.
-
-Additional CRM, POS and mobile datasets are synthetically generated to simulate omnichannel business operations and controlled customer identity associations.
-
-The synthetic data includes:
-
-- 100,000 CRM customer profiles.
-- 70,000 web-linked CRM identities.
-- 30,000 synthetic-only CRM profiles.
-- 121,903 shared product identifiers.
-- 250,000 offline transactions across 20 simulated stores.
-- 200,000 mobile application sessions.
-
-Synthetic customer attributes are fictional and are not inferred real customer identities. Raw datasets and identity mappings are excluded from the repository.
-
-## Data Ingestion and Reliability
-
-The ingestion engine is designed to process large datasets efficiently without loading the entire source file into memory.
-
-### Ingestion Workflow
-
-```mermaid
-flowchart TD
-    A[Source Data] --> B[SHA-256 Verification]
-    B --> C[Streaming Batch Extraction]
-    C --> D[Contract Validation]
-    D -->|Valid| E[RAW Records]
-    D -->|Invalid| F[Quarantine Records]
-    E --> G[Gzip Compression]
-    F --> G
-    G --> H[Integrity and Count Verification]
-    H --> I[Batch Manifest Publication]
-    I --> J[Cloud Storage and Warehouse Loading]
-```
-
-### Reliability Features
-
-- **Batch Processing:** Processes records in bounded batches of 100,000.
-- **Data Lineage:** Tracks source file identity, record position and occurrence keys.
-- **Idempotency:** Identical ingestion retries verify existing outputs instead of creating duplicate files.
-- **Data Quality:** Validates timestamps, identifiers, event types, prices and source contracts.
-- **Quarantine:** Preserves rejected records with their original values and rejection reasons.
-- **Compression:** Uses gzip-compressed files to reduce storage and transfer requirements.
-- **Batch Manifests:** Tracks record counts, file sizes, checksums and publication status.
-- **Incremental Processing:** Uses a planned composite timestamp and customer-ID watermark strategy with a 24-hour overlap window.
-- **Failure Recovery:** Uses deterministic batch identities and manifest-last publication.
-
-## Data Warehouse Design
-
-The Snowflake warehouse follows a layered architecture with six dedicated schemas.
-
-| Schema | Responsibility |
-| --- | --- |
-| RAW | Original source records and ingestion metadata |
-| STAGING | Data cleaning and standardization |
-| INTEGRATION | Cross-channel customer identity resolution |
-| CORE | Dimension and fact tables |
-| MARTS | Business-ready analytical datasets |
-| AUDIT | Pipeline execution and data quality monitoring |
-
-### Dimensional Model
-
-```mermaid
-erDiagram
-    DIM_CUSTOMER ||--o{ FACT_EVENTS : customer
-    DIM_PRODUCT ||--o{ FACT_EVENTS : product
-    DIM_CHANNEL ||--o{ FACT_EVENTS : channel
-    DIM_DATE ||--o{ FACT_EVENTS : date
-
-    DIM_CUSTOMER ||--o{ FACT_TRANSACTIONS : customer
-    DIM_PRODUCT ||--o{ FACT_TRANSACTIONS : product
-    DIM_CHANNEL ||--o{ FACT_TRANSACTIONS : channel
-    DIM_DATE ||--o{ FACT_TRANSACTIONS : date
-    DIM_STORE ||--o{ FACT_TRANSACTIONS : store
-
-    DIM_CUSTOMER ||--o{ FACT_SESSIONS : customer
-    DIM_CHANNEL ||--o{ FACT_SESSIONS : channel
-    DIM_DATE ||--o{ FACT_SESSIONS : date
-```
-
-### Dimension Tables
-
-- `dim_customer`
-- `dim_product`
-- `dim_channel`
-- `dim_date`
-- `dim_store`
-
-### Fact Tables
-
-- `fact_events`
-- `fact_transactions`
-- `fact_sessions`
-
-### Analytical Marts
-
-- `mart_customer_360`
-- `mart_customer_segments`
-- `mart_customer_features`
-
-The dimensional model uses shared dimensions to support consistent customer analytics across multiple business processes.
-
-## Customer Identity Resolution
-
-One of the core objectives of Customer360 is to resolve fragmented customer identities into unified customer profiles.
-
-```mermaid
-flowchart TD
-    W[Web User ID] --> B[Customer Identity Bridge]
-    C[CRM Customer ID] --> B
-    P[POS Loyalty ID] --> B
-    A[Mobile Email] --> B
-
-    B --> G[Unified Customer Identity]
-    G --> H[Customer Dimension - SCD Type 2]
-    H --> M[Golden Customer Profile]
-
-    M --> S[Customer Segmentation]
-    M --> F[AI Feature Engineering]
-    M --> R[Customer Analytics]
-```
-
-The planned identity-resolution process uses deterministic matching based on controlled source identifiers.
-
-Conflicting or ambiguous identities remain unresolved instead of being incorrectly merged.
-
-Slowly Changing Dimensions Type 2 preserves historical changes in customer attributes, while point-in-time feature generation prevents future-data leakage.
-
-## Pipeline Orchestration
-
-Apache Airflow is the orchestration layer responsible for coordinating the planned end-to-end pipeline.
-
-```mermaid
-flowchart LR
-    A[Extract Sources] --> B[Validate Data]
-    B --> C[Publish to S3]
-    C --> D[Load Snowflake]
-    D --> E[Run dbt Models]
-    E --> F[Identity Resolution]
-    F --> G[Data Quality Tests]
-    G --> H[Publish Analytical Marts]
-```
-
-The workflow is designed to support:
-
-- Scheduled and manual pipeline execution.
-- Task dependencies and controlled retries.
-- Incremental data extraction.
-- Backfills and historical reprocessing.
-- Failure recovery and checkpoint management.
-- Data quality gates before analytical publication.
-- Execution logging and audit records.
-
-## Analytics and AI Applications
-
-Customer360 provides the data foundation for several business applications.
-
-### Customer Analytics
-
-- Unified customer profiles.
-- Cross-channel engagement analysis.
-- Customer behavior and session analysis.
-- Purchase funnel analysis.
-- Product and customer segmentation.
-- Recency, frequency and monetary analysis using appropriately defined measures.
-
-### AI Feature Engineering
-
-The feature pipeline is designed to generate reusable customer-level features such as:
-
-- Purchase frequency.
-- Customer recency.
-- Session activity.
-- Product interaction history.
-- Channel preferences.
-- Customer engagement metrics.
-
-These features can support future churn prediction and personalized product recommendation models.
-
-### Streaming Extension
-
-```mermaid
-flowchart LR
-    A[Historical Event Replay] --> B[Apache Kafka]
-    B --> C[Snowpipe Streaming]
-    C --> D[Snowflake]
-    D --> E[Customer Profile Updates]
-    E --> F[Analytics and AI Features]
-```
-
-The streaming architecture is a future extension of the batch platform. Real-time ingestion and recommendation serving are not yet implemented.
-
-## Security and Governance
-
-The platform incorporates security and governance throughout its architecture.
-
-- Private AWS S3 storage.
-- SSE-S3 encryption and HTTPS enforcement.
-- Restricted IAM policies.
-- Secure Snowflake storage integration.
-- Role-based access control.
-- Read-only PostgreSQL extraction privileges.
-- Environment-based credential management.
-- Data lineage and audit logging.
-- Warehouse resource monitoring and automatic suspension.
-- Separation of real and synthetic data.
-
-Cloud security configurations are prepared locally. Deployment and runtime enforcement remain pending.
-
-## Project Structure
-
-```text
-Customer360/
-│
-├── airflow/
-│   ├── Dockerfile
-│   └── requirements-dbt.lock
-│
-├── dbt_project/
-│   └── dbt_project.yml
-│
-├── infrastructure/
-│   ├── postgres/
-│   ├── snowflake/
-│   └── terraform/
-│
-├── src/
-│   ├── data_generator/
-│   ├── ingestion/
-│   ├── validation/
-│   └── utils/
-│
-├── tests/
-│   └── unit/
-│
-├── docs/
-│   ├── architecture/
-│   └── data_dictionary/
-│
-├── .env.example
-├── .gitignore
-├── docker-compose.yml
-└── README.md
-```
-
-Additional modules for identity resolution, dbt models, Airflow DAGs, dashboards, streaming, machine learning and CI/CD will be added as development progresses.
-
-## Performance Benchmarks
-
-The local web ingestion engine has been tested at four different data volumes.
-
-| Records | Batches | Execution Time | Records/sec |
-| ---: | ---: | ---: | ---: |
-| 10,000 | 1 | 11.04 s | 906 |
-| 100,000 | 1 | 13.80 s | 7,246 |
-| 1,000,000 | 10 | 42.37 s | 23,602 |
-| **10,000,000** | **100** | **335.24 s** | **29,829** |
-
-### Benchmark Environment
-
-- Intel Core i5-12450HX
-- 16 GB RAM
-- Windows development environment
-- Python
-- 100,000-record ingestion batches
-
-### Verified Results
-
-- Successfully processed 10 million historical web events.
-- Reconciled 100 ingestion batch manifests.
-- Zero rejected records in the 10M benchmark.
-- Verified identical-run replay safety.
-- Loaded and validated 100,000 PostgreSQL CRM profiles.
-- Generated and validated 1.6 million synthetic source records.
-- Passed all 25 automated unit tests.
-
-These are measured local ingestion results, not cloud warehouse or streaming performance measurements.
-
-## Running Locally
-
-### Run Automated Tests
-
-```bash
-python -m unittest discover -s tests/unit -v
-```
-
-### Prepare Source Data
-
-Download the original October 2019 REES46 dataset under its applicable usage terms and place it at:
-
-```text
-rees46/2019-Oct.csv
-```
-
-Generate the local source fixtures and checksum inventory:
-
-```bash
-python src/data_generator/extract_web_users.py
-python src/data_generator/generate_crm.py
-python src/data_generator/extract_product_catalog.py
-python src/data_generator/generate_pos.py
-python src/data_generator/generate_mobile.py
-python src/data_generator/validate_sources.py
-python src/data_generator/validate_identity.py
-python src/data_generator/create_source_manifest.py
-```
-
-### Execute Web Ingestion
-
-```bash
-python -m src.ingestion.web_pipeline --limit 10000
-```
-
-### Run the 10 Million Record Benchmark
-
-```bash
-python -m src.ingestion.web_pipeline --limit 10000000 --staging-dir rees46/benchmarks/10m
-```
-
-The current web ingestion engine can run without AWS or Snowflake accounts. The local staging filesystem must support hard links. Full container bootstrap and cloud deployment require additional configuration.
-
-## Development Status
-
-| Component | Status |
-| --- | --- |
-| System architecture and data modelling | Designed |
-| Local development infrastructure | Completed |
-| Synthetic source generation | Completed |
-| PostgreSQL CRM setup | Completed |
-| Web ingestion pipeline | Implemented |
-| Data validation and quarantine | Implemented for web ingestion |
-| Replay safety and benchmarking | Implemented and tested |
-| AWS and Snowflake configuration | Prepared |
-| Incremental CRM ingestion | In Development |
-| POS and mobile ingestion | Planned |
-| Cloud deployment | Planned |
-| dbt transformations | Planned |
-| Customer identity resolution | Planned |
-| End-to-end Airflow orchestration | Planned |
-| Power BI and AI features | Planned |
-| Kafka and Snowpipe Streaming | Future Extension |
-| Churn and recommendation models | Future Extension |
-
-## Author
-
-**Anuj Pradeep Pawar**
-
-Independent Data Engineering Portfolio Project
-
-[GitHub Profile](https://github.com/Anujpawar05)
 
 ---
 
-Built with a focus on scalable data engineering, customer intelligence, data quality, reliability and reproducible infrastructure.
+## 4. Technology Stack
+
+| Technology | Role in Customer360 | Verification Scope |
+|---|---|---|
+| **Python `3.13.9`** | Streaming ingestion, contract validation, SHA-256 lineage, dry-run planner, benchmark harness, Jinja2/SQLite test harness | Verified locally & in CI (`355` Linux / `354` Windows tests) |
+| **Snowflake SQL & dbt Core `1.12.8` (`dbt-snowflake 1.12.6`)** | `RAW` / `AUDIT` DDL, `27` dbt models (`STAGING`, `INTEGRATION`, `CORE`, `MARTS`), `8` macros, `243` registered data tests | SQL/Jinja logic verified via `dbt parse` + SQLite fixtures; live Snowflake deferred |
+| **PostgreSQL** | Operational synthetic CRM source (`customer360_crm`, keyset + 24 h lookback) & Airflow metadata DB | Local Docker containers & unit/integration mocks |
+| **Apache Airflow `3.4.1`** | Containerized orchestration (`LocalExecutor`, `customer360_batch_pipeline` `LOCAL_DRY_RUN` DAG) | Live 4-task local container dry-run verified |
+| **Terraform `1.17.2` & AWS S3 / IAM** | Private S3 bucket (`versioning`, incomplete-multipart lifecycle, SSE-S3, Block Public Access) & IAM trust scaffolding | `terraform fmt` / `validate` passed locally & in CI; `terraform apply` deferred |
+| **Docker & Docker Compose** | Reproducible Airflow `3.4.1` + `/home/airflow/dbt-venv` runtime & PostgreSQL stack | Verified locally (`127.0.0.1` loopback, `:ro` mounts) & Compose CI check |
+| **Power BI Desktop** | Three-page synthetic portfolio demonstration (`Customer360_Synthetic_Demo.pbix`) | Local SQLite/CSV fixture (`600` customers, `10/10` SQL checks) |
+| **GitHub Actions & `pip-audit 2.10.1`** | Automated Python regression, Terraform/Compose static validation, and PyPI advisory scanning | Verified green on `main` (Run #2, `34 s`, `0` known CVEs) |
+| **Apache Kafka / Snowpipe Streaming** | Planned near-real-time event ingestion extension | **Deferred to V2** (design placeholder only) |
+
+---
+
+## 5. Core Pipeline Capabilities
+
+- **Streaming Ingestion, Contracts & Audit**:
+  - Processes bounded `100,000`-row batches (`30,000` for PostgreSQL CRM lookback), isolating accepted and rejected rows into deterministic gzipped objects (`mtime=0`, UTF-8) published via same-volume `os.link` before committing manifests (`18` manifests, `38` objects, `1,710,000` accepted records, `0` rejected).
+  - Separates real [REES46](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store) web events (`is_synthetic = false`) from synthetic CRM, POS, and Mobile sources (`is_synthetic = true`).
+- **Bitemporal Identity Resolution (`bridge_customer_identity`)**:
+  - Resolves channel evidence through `int_identity_evidence`, `int_identity_candidates`, `int_identity_conflicts`, `int_identity_decisions`, `int_identity_periods`, and `int_identity_assignments` before keyed `MERGE` into bitemporal intervals (`[valid_from, valid_to)` effective, `[known_from, known_to)` knowledge).
+  - Evaluated offline in SQLite against an independent `415`-identity synthetic holdout (`knowledge_12`): **`601` TP, `0` FP, `4` FN (`100%` precision, `99.3388%` recall, `96.8675%` coverage)**. *(Controlled synthetic fixture metric, not claimed as real warehouse accuracy across the full `1.71M` dataset.)*
+- **Dimensional Modeling (`CORE`) & Candidate Marts (`MARTS`)**:
+  - `5` conformed dimensions (`dim_customer` SCD Type 2 with gap preservation, `dim_product`, `dim_channel`, `dim_date`, `dim_store`) and `3` independent facts (`fact_events`, `fact_transactions`, `fact_sessions` excluding missing/ambiguous sessions from aggregates while keeping raw events).
+  - `3` single-cutoff candidate tables (`mart_customer_360`, exclusive rule-based `mart_customer_segments`, and strictly pre-cutoff `mart_customer_features` with `7d`, `30d`, and `lifetime` windows anchored on `ACTUAL_INGESTION` availability).
+- **Local Dry-Run Orchestration (`customer360_batch_pipeline`)**:
+  - Enforces manual `LOCAL_DRY_RUN` gating (`preflight` → `validate_staged_batches` → `parse_transformations` → `confirm_dry_run`) over read-only container mounts without mutating checkpoints, writing to Snowflake, or executing dbt tests remotely.
+
+---
+
+## 6. Benchmark Comparison & Methodology
+
+Paired comparative benchmarks executed on a native Windows 11 laptop (`Intel Core i5-12450HX`, `8C/12T`, `16 GiB` RAM, Python `3.13.9`, `psutil 7.0.0`, batch size `100,000`, `uncontrolled_os_page_cache`) comparing pre-optimization commit `a2aecc51` against the Phase 10.5 optimized pipeline:
+
+| Workload & Sample Size | Original Wall / Rate | Optimized Wall / Rate | Wall Delta | Throughput Gain | Peak Working Set (Opt) |
+|---|---:|---:|---:|---:|---:|
+| **Web `10K`** (`1` batch, `n = 1`) | `14.76 s` / `677.60 rec/s` | `14.22 s` / `703.25 rec/s` | `-3.65%` | `+3.79%` | `48.37 MiB` |
+| **Web `100K`** (`1` batch, `n = 1`) | `17.98 s` / `5,562.22 rec/s` | `17.78 s` / `5,625.17 rec/s` | `-1.12%` | `+1.13%` | `162.63 MiB` |
+| **Web `1M`** (`10` batches, `n = 3` median) | `58.17 s` / `17,189.98 rec/s` | `46.97 s` / `21,291.86 rec/s` | **`-19.27%`** | **`+23.86%`** | `222.44 MiB` |
+| **Web `10M`** (`100` batches, `n = 1`) | `454.60 s` / `21,997.30 rec/s` | `341.49 s` / `29,283.51 rec/s` | **`-24.88%`** | **`+33.12%`** | `231.92 MiB` |
+| **Warehouse Dry-Run Planning** (`18` batches / `1.71M` accepted / `1.91M` physical rows, `n = 3` median) | `11.81 s` / `144,774.73 rec/s` | `11.48 s` / `148,943.81 rec/s` | `-2.80%` | `+2.88%` | `20.30 MiB` |
+
+- **Key Optimizations**: Module-level `re.Pattern` compilation (`validate_web_row`, `lineage.py`), reused SHA-256 hash-state prefixes eliminating duplicate occurrence-key hashing, positional `csv.writer` serialization (`write_gzip_csv_rows`), and single-width precomputed checks in `warehouse_manifest.py`.
+- **Integrity & Limitations**: All `18` paired measurements exited `0` with `0` rejected records, byte-identical compressed outputs, and matching plan digest (`b60bfe06...`). Warehouse planning remains gzip/CSV-I/O-bound (ranges overlapped at `n = 3`). Results measure single-host local Python throughput under warm OS page caching and do **not** represent cloud warehouse query SLAs. Full details: [performance_baseline.md](docs/benchmarks/performance_baseline.md) and [performance_optimization.md](docs/benchmarks/performance_optimization.md).
+
+---
+
+## 7. Power BI Synthetic Demonstration
+
+The local [Customer360_Synthetic_Demo.pbix](dashboards/power_bi/Customer360_Synthetic_Demo.pbix) (`264,058` bytes) showcases the rendered SQL logic of `mart_customer_360`, `mart_customer_segments`, and `mart_customer_features` against a generated `600`-customer SQLite fixture (`SYNTHETIC_SQLITE_DEMO_NOT_WAREHOUSE`, `0` Snowflake connections):
+
+- **Three Interactive Pages**: *Executive Overview*, *Customer 360*, and *AI Feature Analytics*.
+- **Verified Demo Fixture Metrics**: `600` known synthetic customers (`560` current, `40` historical activity), `520` active (`86.67%`), `560` feature-eligible (`93.33%` coverage), `846` web events, `704` mobile events, `765` seven-day digital events, `502` POS transactions (`631,394.50` synthetic unlabelled units), **`10/10`** local SQL quality checks passed.
+- Guide & DAX measures: [dashboards/power_bi/README.md](dashboards/power_bi/README.md) and [measures.dax](dashboards/power_bi/measures.dax).
+
+---
+
+## 8. Repository Structure & Portable Quickstart
+
+### Repository Structure
+
+```text
+Customer_360/
+├── .github/workflows/ci.yml                 # Automated pytest, Terraform, Compose & pip-audit CI
+├── airflow/                                 # Dockerfile, dbt virtualenv lockfile, LOCAL_DRY_RUN DAG
+├── dashboards/power_bi/                     # Synthetic SQLite demo generator, DAX measures, .pbix
+├── dbt_project/                             # 27 models (staging/int/core/marts), 8 macros, 48 singular tests
+├── docs/
+│   ├── architecture/                        # Ingestion, dimensional model (ER), transformation docs
+│   ├── benchmarks/                          # Pre/post-optimization methodology and results
+│   ├── data_dictionary/                     # Full 6-schema (RAW..AUDIT) data dictionary
+│   ├── runbooks/                            # Local setup, operations & troubleshooting runbook
+│   └── security/                            # Dependency hardening, COST-001/SEC-004, CI audit logs
+├── infrastructure/                          # PostgreSQL init, Snowflake 01..13 SQL, Terraform S3/IAM
+├── src/                                     # Data generators, channel ingestion, warehouse planner, validation
+├── tests/                                   # Unit & SQLite/Jinja integration suites
+├── docker-compose.yml                       # Local Airflow 3.4.1 + Postgres stack
+├── requirements*.lock                       # Native Windows & Linux Python 3.13.9 lockfiles
+└── .env.example                             # Secret placeholder template (.env is gitignored)
+```
+
+### Portable Quickstart (From Repository Root)
+
+Works directly on a fresh clone without downloading `rees46/2019-Oct.csv`:
+
+```bash
+# 1. Create an isolated Python 3.13.9 environment (Linux/macOS example; Windows uses .venv\Scripts\Activate.ps1 + requirements-windows-py313.lock)
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install --no-cache-dir --no-deps -r requirements-linux.lock
+python -m pip check
+
+# 2. Run the automated regression test suite
+python -B -m pytest -p no:cacheprovider tests -rs -q
+
+# 3. Generate the synthetic Power BI demo CSVs outside the repository
+python -B dashboards/power_bi/generate_demo.py --output ../Customer360_BI_Demo
+```
+
+For full source generation, Airflow `3.4.1` `LOCAL_DRY_RUN` execution, Docker Compose secrets setup, benchmarks, Terraform checks, and troubleshooting, see [local_setup_and_runbook.md](docs/runbooks/local_setup_and_runbook.md).
+
+---
+
+## 9. Documentation Hub
+
+- **Setup & Operations**: [Local Setup, Operational Runbook & Troubleshooting](docs/runbooks/local_setup_and_runbook.md)
+- **Dimensional Model & ER Diagram**: [Dimensional Model Architecture](docs/architecture/customer360_dimensional_model.md)
+- **Data Dictionary (`RAW` → `AUDIT`)**: [Warehouse Data Dictionary](docs/data_dictionary/customer360_data_dictionary.md)
+- **Pipeline Architecture Docs**: [CRM Ingestion](docs/architecture/crm_ingestion.md) · [POS & Mobile Ingestion](docs/architecture/pos_mobile_ingestion.md) · [Warehouse Ingestion](docs/architecture/warehouse_ingestion.md) · [Transformation Pipeline & Phase 06–08 Verification](docs/architecture/transformation_pipeline.md)
+- **Benchmarks**: [Pre-Optimization Baseline](docs/benchmarks/performance_baseline.md) · [Phase 10.5 Optimization Report](docs/benchmarks/performance_optimization.md)
+- **Security, Hardening & CI**: [Dependency & Airflow 3.4.1 Hardening](docs/security/step_10_6_4_dependency_and_runtime_hardening.md) · [Snowflake Cost Controls & S3 Lifecycle](docs/security/step_10_6_5_cost_controls_and_s3_hardening.md) · [CI & Dependency Auditing](docs/security/step_10_7_ci_and_dependency_auditing.md)
+- **Analytics Showcase**: [Power BI Synthetic Demo Guide](dashboards/power_bi/README.md)
+
+---
+
+## 10. Development Status & Remaining Limitations
+
+| Component / Capability | Current Status | Verification Boundary |
+|---|---|---|
+| Local ingestion pipelines (`web`, `crm`, `pos`, `mobile`) | **Completed & verified locally** | `18` batches, `1,710,000` accepted records; `10M` web scale benchmarked |
+| Warehouse manifest validator, planner & replay logic | **Completed & verified locally** | `18` batches planned (`PLAN_VERIFIED`); loader tested against mocks |
+| dbt models (`27`), macros (`8`), sources (`6`), tests (`243`) | **Implemented & offline-verified** | Parsed offline (`DBT_PARSE_VERIFIED`) & SQLite Jinja tested; live Snowflake deferred |
+| Airflow `3.4.1` Compose stack (`customer360_batch_pipeline`) | **Verified locally (`LOCAL_DRY_RUN`)** | Manual 4-task dry-run verified; scheduled runs & non-interactive CRM secrets pending |
+| Power BI synthetic demonstration | **Completed locally** | SQLite/CSV demo fixture only (`SYNTHETIC_SQLITE_DEMO_NOT_WAREHOUSE`) |
+| Terraform AWS S3/IAM & Snowflake cost/RBAC SQL | **Statically validated (`INR 0`)** | `terraform validate` & policy unit tests passed; live provisioning deferred |
+| CI & Python dependency security (`pip-audit`) | **Verified green on `main`** | PyPI advisory scan (`0` known CVEs in lockfiles); container OS scanning deferred |
+| Live Snowflake execution, full-data accuracy & live BI | **Cloud-deferred** | Pending authorized AWS & Snowflake accounts |
+| Kafka & Snowpipe Streaming / online ML serving | **Deferred to V2** | Out of V1 batch scope |
+
+**Key Known Limitations**: REES46 cloud redistribution remains unresolved; deterministic SHA-256 IDs are pseudonymous identifiers rather than anonymization; Airflow dev `SimpleAuthManager` is restricted to `127.0.0.1` and must be replaced before non-local exposure; container OS CVE scanning (`Trivy`/`Grype`) and artifact hash pinning (`--require-hashes`) remain future hardening items; `src/utils/lineage.py` retains `TD-10.5-001` (duplicate identical `pos_batch_id`) pending post-benchmark cleanup.
+
+---
+
+## Author
+
+**Anuj Pradeep Pawar** — Independent Data Engineering Portfolio Project · [GitHub Profile](https://github.com/Anujpawar05)

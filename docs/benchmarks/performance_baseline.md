@@ -9,7 +9,7 @@ Official local pre-optimization benchmark and profiling baseline prior to Phase 
 - **Host OS**: Windows 11, build `10.0.26300` (`Windows-11-10.0.26300-SP0`, AMD64)
 - **Processor**: `12th Gen Intel(R) Core(TM) i5-12450HX` (`8` physical cores, `12` logical CPUs)
 - **Memory**: `16,873,545,728` bytes (`15.71 GiB`)
-- **Python / Telemetry**: Python `3.13.9` (`D:\Anaconda\python.exe`), `psutil 7.0.0`, native Win32 handle counters (`GetProcessTimes`, `K32GetProcessMemoryInfo`, `GetProcessIoCounters`)
+- **Python / Telemetry**: Python `3.13.9` (host Windows Python runtime), `psutil 7.0.0`, native Win32 handle counters (`GetProcessTimes`, `K32GetProcessMemoryInfo`, `GetProcessIoCounters`)
 - **Ingestion batch size**: `100,000` records
 - **Web source dataset**: REES46 `2019-Oct.csv` (`5,668,612,855` bytes; SHA-256 `fedd938409b5f836ec89b39c861b13dad99fc7cd9beb1fddd97a2d50488b5b80`)
 - **Baseline production commit**: `edb99103049b98549098124c1b913dba481ee156`
@@ -26,7 +26,7 @@ Source artifacts: `rees46/benchmarks/session_20261218T115341Z_f54c56/benchmark_r
 - **Quality gate**: All four scaling runs exited `0` with **`0` rejected records**
 - **Workload accounting**: Sequential overlapping prefix runs (`10K + 100K + 1M + 10M`) processed `11,110,000` cumulative records, representing **at most `10,000,000` distinct source occurrences** (not `11,110,000` unique events)
 - **Historical parity checks**: `136` total batch checksum parity comparisons matched across preserved historical outputs (`1` + `3` + `21` + `111`), and all `59` canonical `rees46/local_staging` files matched identically before and after execution (`before_count = 59`, `after_count = 59`)
-- **Disk preflight**: `242,610,872,320` bytes available on `D:\`; estimated requirement `3,039,122,956` bytes (`committed 1,166,550,000` B + `peak temp 1,050,000,000` B + `headroom 822,572,956` B; heuristic, not a guaranteed upper bound)
+- **Disk preflight**: `242,610,872,320` bytes available on the local staging drive; estimated requirement `3,039,122,956` bytes (`committed 1,166,550,000` B + `peak temp 1,050,000,000` B + `headroom 822,572,956` B; heuristic, not a guaranteed upper bound)
 
 ### Runtime, Throughput, CPU & Memory
 
@@ -154,19 +154,19 @@ During an interrupted benchmark run (`rees46/benchmarks/session_20261218T113927Z
 
 ## 7. Reproducibility Commands & Limitations
 
-### Reproduction Commands (Unsandboxed Host PowerShell)
+### Reproduction Commands (Local Host Shell)
 
-```powershell
-Set-Location -LiteralPath 'D:\Projects\Customer_360'
+From the repository root using your active Python `3.13` environment:
 
+```bash
 # 1. Full unit + integration regression suite
-& 'D:\Anaconda\python.exe' -B -m pytest -p no:cacheprovider tests -q
+python -B -m pytest -p no:cacheprovider tests -q
 
 # 2. Full four-level external ingestion benchmark (10K, 100K, 1M, 10M)
-& 'D:\Anaconda\python.exe' -B -m src.validation.benchmark_harness
+python -B -m src.validation.benchmark_harness
 
 # 3. Read-only warehouse planning validation
-& 'D:\Anaconda\python.exe' -B -c "import json; from src.orchestration.local_validation import validate_staged_batches; print(json.dumps(validate_staged_batches({'mode':'LOCAL_DRY_RUN','identity_knowledge_cutoff_utc':'2026-12-17T15:24:57.387293Z'}), sort_keys=True))"
+python -B -c "import json; from src.orchestration.local_validation import validate_staged_batches; print(json.dumps(validate_staged_batches({'mode':'LOCAL_DRY_RUN','identity_knowledge_cutoff_utc':'2026-12-17T15:24:57.387293Z'}), sort_keys=True))"
 ```
 
 ### Methodological Limitations & Workload Distinction
