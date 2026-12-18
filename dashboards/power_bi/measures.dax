@@ -1,0 +1,38 @@
+// Create each measure individually in the demo_customer table.
+// All data is synthetic. POS amounts have no verified currency.
+
+Known Customers = DISTINCTCOUNT(demo_customer[customer_id])
+
+Current Customers = CALCULATE([Known Customers], KEEPFILTERS(demo_customer[customer_status] = "CURRENT"))
+
+Historical Activity Customers = CALCULATE([Known Customers], KEEPFILTERS(demo_customer[customer_status] = "HISTORICAL_ACTIVITY"))
+
+Active Customers = CALCULATE([Known Customers], KEEPFILTERS(demo_customer[active_channel_count] > 0))
+
+Active Customer Rate = DIVIDE([Active Customers], [Known Customers])
+
+Web Events = SUM(demo_customer[web_event_count])
+
+Mobile Events = SUM(demo_customer[mobile_event_count])
+
+Digital Events = [Web Events] + [Mobile Events]
+
+Digital Purchase Events = SUM(demo_customer[web_purchase_count]) + SUM(demo_customer[mobile_purchase_count])
+
+Synthetic POS Amount = SUM(demo_customer[synthetic_pos_amount])
+
+Customer Attributed POS Transactions = SUM(demo_customer[pos_transaction_count])
+
+Feature Eligible Customers = CALCULATE([Known Customers], KEEPFILTERS(demo_customer[customer_status] = "CURRENT"))
+
+Web Events 7d = SUM(demo_customer[feature_web_event_7d])
+
+Mobile Events 7d = SUM(demo_customer[feature_mobile_event_7d])
+
+Digital Events 7d = [Web Events 7d] + [Mobile Events 7d]
+
+Digital Events 30d = SUM(demo_customer[feature_web_event_30d]) + SUM(demo_customer[feature_mobile_event_30d])
+
+Digital Events Lifetime = SUM(demo_customer[feature_web_event_lifetime]) + SUM(demo_customer[feature_mobile_event_lifetime])
+
+Synthetic POS Amount 7d = SUM(demo_customer[feature_synthetic_pos_amount_7d])
