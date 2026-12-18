@@ -52,3 +52,28 @@ resource "aws_s3_bucket_policy" "customer360" {
     }]
   })
 }
+
+resource "aws_s3_bucket_versioning" "customer360" {
+  bucket = aws_s3_bucket.customer360.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "customer360" {
+  depends_on = [aws_s3_bucket_versioning.customer360]
+
+  bucket = aws_s3_bucket.customer360.id
+
+  rule {
+    id     = "abort-incomplete-multipart-uploads"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}

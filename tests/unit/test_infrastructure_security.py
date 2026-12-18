@@ -202,6 +202,75 @@ class TestInfrastructureSecurity(unittest.TestCase):
         self.assertEqual(trust_policy["Statement"][0]["Effect"], "Deny")
         self.assertEqual(trust_policy["Statement"][0]["Action"], "sts:AssumeRole")
 
+    def test_snowflake_cost_controls_and_warehouse_timeouts(self):
+        rm_sql = " ".join(
+            _strip_sql_comments(
+                (SNOWFLAKE_DIR / "01_cost_controls.sql").read_text(encoding="utf-8")
+            ).split()
+        ).upper()
+        wh_sql = " ".join(
+            _strip_sql_comments(
+                (SNOWFLAKE_DIR / "02_warehouse.sql").read_text(encoding="utf-8")
+            ).split()
+        ).upper()
+
+        for expected in (
+            "USE ROLE ACCOUNTADMIN",
+            "CREATE RESOURCE MONITOR IF NOT EXISTS C360_RM",
+            "CREDIT_QUOTA = 20",
+            "FREQUENCY = NEVER",
+            "START_TIMESTAMP = IMMEDIATELY",
+            "ON 50 PERCENT DO NOTIFY",
+            "ON 75 PERCENT DO NOTIFY",
+            "ON 90 PERCENT DO SUSPEND",
+            "ON 100 PERCENT DO SUSPEND_IMMEDIATE",
+        ):
+            self.assertIn(expected, rm_sql)
+        self.assertNotIn("105 PERCENT", rm_sql)
+        self.assertNotIn("110 PERCENT", rm_sql)
+
+        for expected in (
+            "USE ROLE ACCOUNTADMIN",
+            "CREATE WAREHOUSE IF NOT EXISTS C360_WH",
+            "WAREHOUSE_TYPE = STANDARD",
+            "WAREHOUSE_SIZE = XSMALL",
+            "AUTO_SUSPEND = 60",
+            "AUTO_RESUME = TRUE",
+            "INITIALLY_SUSPENDED = TRUE",
+            "STATEMENT_TIMEOUT_IN_SECONDS = 1800",
+            "STATEMENT_QUEUED_TIMEOUT_IN_SECONDS = 300",
+            "RESOURCE_MONITOR = C360_RM",
+            "ENABLE_QUERY_ACCELERATION = FALSE",
+        ):
+            self.assertIn(expected, wh_sql)
+
+    def test_terraform_s3_versioning_and_safe_lifecycle_controls(self):
+        s3_hcl = (TERRAFORM_DIR / "s3.tf").read_text(encoding="utf-8")
+        self.assertRegex(
+            s3_hcl,
+            r'resource\s+"aws_s3_bucket_versioning"\s+"customer360"\s*\{[\s\S]*?'
+            r'bucket\s*=\s*aws_s3_bucket\.customer360\.id[\s\S]*?'
+            r'versioning_configuration\s*\{[\s\S]*?status\s*=\s*"Enabled"',
+        )
+        self.assertRegex(
+            s3_hcl,
+            r'resource\s+"aws_s3_bucket_lifecycle_configuration"\s+"customer360"\s*\{[\s\S]*?'
+            r'depends_on\s*=\s*\[\s*aws_s3_bucket_versioning\.customer360\s*\][\s\S]*?'
+            r'bucket\s*=\s*aws_s3_bucket\.customer360\.id[\s\S]*?'
+            r'id\s*=\s*"abort-incomplete-multipart-uploads"[\s\S]*?'
+            r'status\s*=\s*"Enabled"[\s\S]*?'
+            r'filter\s*\{\s*\}[\s\S]*?'
+            r'abort_incomplete_multipart_upload\s*\{[\s\S]*?days_after_initiation\s*=\s*7',
+        )
+        for forbidden_block in (
+            "noncurrent_version_expiration",
+            "noncurrent_version_transition",
+            "expired_object_delete_marker",
+            "transition",
+        ):
+            self.assertNotRegex(s3_hcl, rf"\b{forbidden_block}\b")
+        self.assertNotRegex(s3_hcl, r"(?m)^\s*expiration\s*\{")
+
 
 if __name__ == "__main__":
     unittest.main()
