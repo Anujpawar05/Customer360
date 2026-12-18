@@ -115,11 +115,17 @@ def validate_object(root, metadata, expected_key,
 
 
 def validate_manifest(path, root=STAGING_DIR):
-    root = Path(root)
-    path = Path(path)
+    resolved_root = Path(root).resolve()
+    resolved_path = Path(path).resolve()
+
+    require(
+        resolved_path != resolved_root
+        and resolved_path.is_relative_to(resolved_root),
+        "Manifest path mismatch"
+    )
 
     manifest = json.loads(
-        path.read_text(encoding="utf-8")
+        resolved_path.read_text(encoding="utf-8")
     )
 
     source = manifest["source_system"]
@@ -129,8 +135,8 @@ def validate_manifest(path, root=STAGING_DIR):
     require(valid_checksum(batch_id), "Invalid batch ID")
 
     require(
-        path.resolve() == (
-            root / "manifests" / source / f"{batch_id}.json"
+        resolved_path == (
+            resolved_root / "manifests" / source / f"{batch_id}.json"
         ).resolve(),
         "Manifest path mismatch"
     )

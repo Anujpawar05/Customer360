@@ -33,3 +33,12 @@ dbt_project/.user.yml
 *.tfvars.json
 crash.log
 crash.*.log
+
+# Power BI exports
+dashboards/power_bi/*.csv
+dashboards/power_bi/*manifest.json
+
+# Database backups
+*.dump
+*.pgdump
+*.bak

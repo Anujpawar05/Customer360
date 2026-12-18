@@ -1,0 +1,11 @@
+# Direct host runtime dependencies for Customer360 (NOT a full transitive lockfile).
+# Containerized dbt/Snowflake runtime dependencies are pinned separately in airflow/requirements-dbt.lock.
+
+# Used by dashboards/power_bi/generate_demo.py and dbt SQLite integration tests
+Jinja2==3.1.6
+
+# Used by src/ingestion/crm_reader.py and src/ingestion/crm_pipeline.py for live PostgreSQL CRM extraction.
+# Binary extra bundles libpq for Windows Python 3.13 and Linux CI (manylinux) without system libpq-dev;
+# psycopg declares tzdata conditionally for Windows (sys_platform == 'win32').
+# (Not installed in the offline host Anaconda environment; mocked in unit tests; exact pin deferred to lock step.)
+psycopg[binary]>=3.2.11,<4

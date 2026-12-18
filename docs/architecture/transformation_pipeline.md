@@ -762,3 +762,24 @@ They do **not** constitute live Snowflake materialization (`dbt run` /
 atomic downstream publication, or Power BI dashboard delivery. Live
 Snowflake execution, warehouse data-test execution, and Power BI /
 feature-store consumption remain pending authorized cloud deployment.
+
+## Step 10.6.4 runtime hardening and Airflow 3.4.1 verification
+
+Subsequent dependency and container hardening updated the orchestration runtime
+from `customer360-airflow:3.4.0-dbt-locked` to
+`customer360-airflow:3.4.1-dbt-locked` (pinned `apache/airflow:3.4.1-python3.12`
+`linux/amd64` digest, `urllib3==2.8.1`, and `requirements-dbt.lock` with
+`/home/airflow/dbt-venv`) and changed `/opt/customer360/dbt` to read-only (`:ro`)
+in `docker-compose.yml`.
+
+Following controlled metadata migration (`FAB` revision `02ca36b0235b` ->
+`20f2f9e27083`) and service recreation, manual run
+`manual__2026-12-18T17:39:51.286631+00:00` of `customer360_batch_pipeline`
+completed all four tasks (`LOCAL_DRY_RUN_VERIFIED`, `18` batches, `1,710,000`
+accepted records, `0` rejected, `plan_sha256`
+`b60bfe0618fecea2b48c627330277ec7b8f0be81d6e064c058c592fab62e6aa1`, `6`
+sources, `27` models, `243` registered data tests, `0` executed warehouse
+statements or data tests). Full hardening controls, regression results (`352`
+passed, `1` skipped, `0` failed on native host), and remaining limitations are
+recorded in
+[step_10_6_4_dependency_and_runtime_hardening.md](../security/step_10_6_4_dependency_and_runtime_hardening.md).

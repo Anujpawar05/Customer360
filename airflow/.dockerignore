@@ -1,3 +1,4 @@
 *
 !Dockerfile
 !requirements-dbt.lock
+!constraints-3.4.1-py312-override.txt

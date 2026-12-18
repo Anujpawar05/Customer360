@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -329,6 +330,56 @@ class TestWarehouseManifest(unittest.TestCase):
                         1,
                         len(RAW_FIELDS),
                     )
+
+    def test_direct_external_manifest_rejected_before_read(self):
+        with TemporaryDirectory() as outside_dir:
+            outside_file = Path(outside_dir) / f"{self.batch_id}.json"
+            outside_file.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+
+            with patch.object(Path, "read_text", autospec=True) as mock_read:
+                with self.assertRaisesRegex(ValueError, "Manifest path mismatch"):
+                    validate_manifest(outside_file, self.root)
+                mock_read.assert_not_called()
+
+    def test_manifest_resolved_outside_root_rejected_before_read(self):
+        with TemporaryDirectory() as outside_dir:
+            outside_file = (Path(outside_dir) / f"{self.batch_id}.json").resolve()
+            outside_file.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+            real_resolve = Path.resolve
+            manifest_expected = self.root / "manifests" / "mobile" / f"{self.batch_id}.json"
+
+            def fake_resolve(path_obj, *args, **kwargs):
+                if path_obj == self.path or path_obj == manifest_expected:
+                    return outside_file
+                return real_resolve(path_obj, *args, **kwargs)
+
+            with patch.object(Path, "resolve", autospec=True, side_effect=fake_resolve):
+                with patch.object(Path, "read_text", autospec=True) as mock_read:
+                    with self.assertRaisesRegex(ValueError, "Manifest path mismatch"):
+                        validate_manifest(self.path, self.root)
+                    mock_read.assert_not_called()
+
+    def test_symlink_escape_manifest_rejected_before_read(self):
+        with TemporaryDirectory() as outside_dir:
+            outside_file = Path(outside_dir) / f"{self.batch_id}.json"
+            outside_file.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+            self.path.unlink()
+            try:
+                self.path.symlink_to(outside_file)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 or isinstance(exc, PermissionError):
+                    self.skipTest(f"OS symbolic-link privilege unavailable: {exc}")
+                raise
+
+            with patch.object(Path, "read_text", autospec=True) as mock_read:
+                with self.assertRaisesRegex(ValueError, "Manifest path mismatch"):
+                    validate_manifest(self.path, self.root)
+                mock_read.assert_not_called()
+
+    def test_malformed_authorized_manifest_rejected(self):
+        self.path.write_text("{malformed json", encoding="utf-8")
+        with self.assertRaises(json.JSONDecodeError):
+            validate_manifest(self.path, self.root)
 
 
 if __name__ == "__main__":

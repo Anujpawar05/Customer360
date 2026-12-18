@@ -1,5 +1,5 @@
 x-airflow-common: &airflow-common
-  image: customer360-airflow:3.4.0-dbt-locked
+  image: customer360-airflow:3.4.1-dbt-locked
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg://airflow:${AIRFLOW_DB_PASSWORD:?Airflow password required}@airflow-postgres:5432/airflow"
@@ -12,7 +12,7 @@ x-airflow-common: &airflow-common
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./airflow/logs:/opt/airflow/logs
     - ./airflow/plugins:/opt/airflow/plugins:ro
-    - ./dbt_project:/opt/customer360/dbt
+    - ./dbt_project:/opt/customer360/dbt:ro
     - ./src:/opt/customer360/src:ro
     - ./infrastructure:/opt/customer360/infrastructure:ro
     - ./rees46/local_staging:/opt/customer360/rees46/local_staging:ro

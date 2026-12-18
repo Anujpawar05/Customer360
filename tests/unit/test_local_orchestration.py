@@ -381,6 +381,22 @@ class TestLocalOrchestration(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(CONF, plan_data, {"status": "FAILED"})
 
+    def test_compose_mounts_read_only_and_localhost_binding(self):
+        compose_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+        text = compose_path.read_text(encoding="utf-8")
+        for expected_line in (
+            "- ./airflow/dags:/opt/airflow/dags:ro",
+            "- ./airflow/plugins:/opt/airflow/plugins:ro",
+            "- ./dbt_project:/opt/customer360/dbt:ro",
+            "- ./src:/opt/customer360/src:ro",
+            "- ./infrastructure:/opt/customer360/infrastructure:ro",
+            "- ./rees46/local_staging:/opt/customer360/rees46/local_staging:ro",
+            '- "127.0.0.1:8081:8080"',
+            'AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "false"',
+        ):
+            self.assertIn(expected_line, text)
+        self.assertNotRegex(text, r"\./dbt_project:/opt/customer360/dbt\s*($|#)")
+
 
 if __name__ == "__main__":
     unittest.main()
